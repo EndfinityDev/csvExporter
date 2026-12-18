@@ -765,7 +765,7 @@ void AuExpManager::AddLuaFloatData(const AuCarExpArray<AuCarExpLuaFloatData>& Da
 
 	for (size_t i = 0; i < Data.GetCount(); i++)
 	{
-		m_LuaFloatData[Data[i].ValueName] = Data[i].Value;
+		m_LuaFloatData[Data[static_cast<unsigned int>(i)].ValueName] = Data[static_cast<unsigned int>(i)].Value;
 	}
 }
 
@@ -776,7 +776,7 @@ void AuExpManager::AddLuaStringData(const AuCarExpArray<AuCarExpLuaStringData>& 
 
 	for (size_t i = 0; i < Data.GetCount(); i++)
 	{
-		m_LuaStringData[Data[i].ValueName] = Data[i].Buffer;
+		m_LuaStringData[Data[static_cast<unsigned int>(i)].ValueName] = Data[static_cast<unsigned int>(i)].Buffer;
 	}
 }
 
@@ -845,12 +845,11 @@ void AuExpManager::AddLuaFiles(const AuCarExpArray<AuCarLuaDataFile>& data)
 
 	for (size_t i = 0; i < fileCount; i++)
 	{
-		std::ofstream file(m_ExportDirectory + L"\\" + data[i].FileName, std::ios::trunc | std::ios::binary);
+		std::ofstream file(m_ExportDirectory + L"\\" + data[static_cast<unsigned int>(i)].FileName, std::ios::trunc | std::ios::binary);
 		file.imbue(locale);
-		file.write(data[i].Buffer, data[i].BufferSize);
+		file.write(data[static_cast<unsigned int>(i)].Buffer, data[static_cast<unsigned int>(i)].BufferSize);
 		file.close();
 	}
-
 }
 
 void AuExpManager::GetTranslation(std::wstring* ret)
