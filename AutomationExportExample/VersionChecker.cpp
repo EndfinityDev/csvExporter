@@ -62,7 +62,7 @@ void VersionChecker::RunVersionCheckThread()
 #ifdef CSVE_VERSIONCHECK_UPDATE_URL
 			const std::wstring updateURL = CSVE_VERSIONCHECK_UPDATE_URL;
 			ss << "\nWould you like to open the download page now?";
-			MessageBoxManager::ShowUpdateMessageBox(ss.str(), L"CSVExporter 2 Update available", updateURL);
+			MessageBoxManager::ShowOpenDialog(ss.str(), L"CSVExporter 2 Update available", updateURL);
 #else
 			MessageBoxManager::ShowMessageBox(ss.str(), L"CSVExporter 2 Update available");
 #endif

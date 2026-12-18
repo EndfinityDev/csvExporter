@@ -12,6 +12,8 @@
 #include "GameLocationManager.h"
 #include "InstallationManager.h"
 
+#include "MessageBoxManager.h"
+
 // Global Control Identifiers
 #define IDC_INSTALL_BUTTON 1001
 #define IDC_PROGRESS_BAR   1002
@@ -49,11 +51,85 @@ void RunInstallation(HWND hWnd)
 
     std::wstring gameFolder = GameLocationManager::FindSteamGameFolder(L"293760", L"Automation");
 
-    if (gameFolder.empty()) 
+    if (gameFolder.empty())
     {
-        // Prompt the user with a directory selection window fallback
-        MessageBox(hWnd, L"Failed to fetch game location from Steam", L"Installation Failed", MB_OK | MB_ICONERROR);
-        SendMessage(hWnd, WM_CLOSE, 0, 0);
+        // Inform the user before opening the folder picker
+        MessageBox(hWnd,
+            L"The game location could not be found automatically.\n\nPlease select the game folder that contains the \"UE427\" folder.",
+            L"Manual Selection Required",
+            MB_OK | MB_ICONINFORMATION);
+
+        // Keep prompting until a valid folder (containing "UE427") is selected
+        while (true)
+        {
+            // Create the Explorer-style folder picker dialog
+            IFileOpenDialog* pDialog = nullptr;
+            HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL,
+                IID_IFileOpenDialog, reinterpret_cast<void**>(&pDialog));
+            if (FAILED(hr))
+            {
+                MessageBox(hWnd, L"Failed to open the folder selection dialog.", L"Error", MB_OK | MB_ICONERROR);
+                break;
+            }
+
+            // Configure the dialog: folder-picking mode
+            DWORD dwOptions = 0;
+            pDialog->GetOptions(&dwOptions);
+            pDialog->SetOptions(dwOptions | FOS_PICKFOLDERS | FOS_PATHMUSTEXIST);
+            pDialog->SetTitle(L"Select the folder containing \"UE427\"");
+
+            // Show the dialog
+            hr = pDialog->Show(hWnd);
+            if (FAILED(hr))
+            {
+                // Dialog was closed without a selection -> fall through to error prompt
+                pDialog->Release();
+                break;
+            }
+
+            // Get the selected folder path
+            IShellItem* pItem = nullptr;
+            pDialog->GetResult(&pItem);
+            pDialog->Release();
+
+            if (pItem)
+            {
+                PWSTR pszPath = nullptr;
+                if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath)
+                {
+                    std::wstring selectedPath = pszPath;
+                    CoTaskMemFree(pszPath);
+
+                    // Build the path to the UE427 folder
+                    std::wstring ue427Path = selectedPath;
+                    if (!ue427Path.empty() && ue427Path.back() != L'\\')
+                        ue427Path += L'\\';
+                    ue427Path += L"UE427";
+
+                    DWORD attrs = GetFileAttributes(ue427Path.c_str());
+                    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY))
+                    {
+                        gameFolder = selectedPath;
+                        pItem->Release();
+                        break; // Valid folder selected
+                    }
+
+                    // Selected folder doesn't contain UE427 -> ask again
+                    MessageBox(hWnd,
+                        L"The selected folder does not contain a \"UE427\" folder.\n\nPlease select a different folder.",
+                        L"Invalid Folder",
+                        MB_OK | MB_ICONWARNING);
+                }
+                pItem->Release();
+            }
+        }
+
+        if (gameFolder.empty())
+        {
+            // Dialog closed without a valid selection
+            MessageBox(hWnd, L"Failed to find the game location", L"Installation Failed", MB_OK | MB_ICONERROR);
+            SendMessage(hWnd, WM_CLOSE, 0, 0);
+        }
     }
     SendMessage(hProgressBar, PBM_SETPOS, 25, 0);
 
@@ -75,14 +151,14 @@ void RunInstallation(HWND hWnd)
     TCHAR path[MAX_PATH];
     if (!(SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, SHGFP_TYPE_CURRENT, path) == S_OK))
     {
-        MessageBox(hWnd, L"Failed to find application data location", L"Installation Failed", MB_OK | MB_ICONERROR);
+        MessageBox(hWnd, L"Failed to find application data location. Exporter binaries have been installed successfully", L"Installation Failed", MB_OK | MB_ICONERROR);
         SendMessage(hWnd, WM_CLOSE, 0, 0);
     }
 
     std::wstring appDataDir = std::wstring(path) + L"\\AutomationGame\\CSVExporter 2";
     if (!InstallationManager::UnpackResource(IDR_README, appDataDir, InstallationManager::WriteFile, true, L"ReadMe.txt"))
     {
-        MessageBox(hWnd, L"Failed to initialize application data", L"Installation Failed", MB_OK | MB_ICONERROR);
+        MessageBox(hWnd, L"Failed to initialize application data. Exporter binaries have been installed successfully", L"Installation Failed", MB_OK | MB_ICONERROR);
         SendMessage(hWnd, WM_CLOSE, 0, 0);
     }
     SendMessage(hProgressBar, PBM_SETPOS, 75, 0);
@@ -94,14 +170,22 @@ void RunInstallation(HWND hWnd)
         std::wstring userFilesFolder = appDataDir + L"\\UserFiles";
         if (!InstallationManager::UnpackResource(IDR_ZIPFILE_USERFILES, userFilesFolder, InstallationManager::UnpackArchive, bOverwriteUserFiles))
         {
-            MessageBox(hWnd, L"Failed to unpack user files", L"Installation Failed", MB_OK | MB_ICONERROR);
+            MessageBox(hWnd, L"Failed to unpack user files. Exporter binaries have been installed successfully", L"Installation Failed", MB_OK | MB_ICONERROR);
             SendMessage(hWnd, WM_CLOSE, 0, 0);
         }
     }
     SendMessage(hProgressBar, PBM_SETPOS, 100, 0);
 
     SetWindowText(hStatusText, L"Status: Installation Complete!");
-    MessageBox(hWnd, L"The CSVExporter 2 was successfully installed!", L"Success", MB_OK | MB_ICONINFORMATION);
+    //MessageBox(hWnd, L"The CSVExporter 2 was successfully installed!", L"Success", MB_OK | MB_ICONINFORMATION);
+
+    // Ask the user if they want to open the ReadMe file
+    const std::wstring readmePath = appDataDir + L"\\ReadMe.txt";
+    MessageBoxManager::ShowOpenDialog(
+        L"The installation is complete. Would you like to open the ReadMe file now?",
+        L"Success",
+        readmePath);
+
     SendMessage(hWnd, WM_CLOSE, 0, 0);
 }
 

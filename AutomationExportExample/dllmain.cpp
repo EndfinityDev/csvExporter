@@ -7,7 +7,11 @@
 #include "stdafx.h"
 #include <ShlObj.h>
 
+#ifndef CSVE_ALRILMA_BUILD
 #include "..\Include\AuCarExportDLL.h"
+#else
+#include "..\Include\AuCarExportDLL_AlRilma.h"
+#endif
 
 #if defined(_M_X64) || defined(_M_AMD64)
 	#define ARCHITECHTURE_x64
@@ -322,7 +326,7 @@ AuCarExpErrorCode AuCarExportDLL::AddFixtureMeshes(const AuCarExpArray<AuCarExpM
 }
 
 //Export an engine mesh
-AuCarExpErrorCode  AuCarExportDLL::AddEngineMesh(const AuCarExpMesh* mesh, const wchar_t* name)
+AuCarExpErrorCode AuCarExportDLL::AddEngineMesh(const AuCarExpMesh* mesh, const wchar_t* name)
 {
 	//AuExpManager::Instance()->SaveMesh(mesh, L"engine");
 
@@ -330,14 +334,14 @@ AuCarExpErrorCode  AuCarExportDLL::AddEngineMesh(const AuCarExpMesh* mesh, const
 }
 
 //Export an engine mesh whose mesh data is shared with another mesh
-AuCarExpErrorCode  AuCarExportDLL::AddEngineMeshInstance(const AuCarExpMeshInstance* meshInstance)
+AuCarExpErrorCode AuCarExportDLL::AddEngineMeshInstance(const AuCarExpMeshInstance* meshInstance)
 {
 	return AuCarExpErrorCode_Success;
 }
 
 //Export an exhaust line
 //meshes will include piping, catalytic converter, mufflers and exhaust tip fixture (if present)
-AuCarExpErrorCode  AuCarExportDLL::AddExhaust(const AuCarExpArray<AuCarExpMesh*>& meshes, const AuCarExpArray<AuCarExpVector>& points)
+AuCarExpErrorCode AuCarExportDLL::AddExhaust(const AuCarExpArray<AuCarExpMesh*>& meshes, const AuCarExpArray<AuCarExpVector>& points)
 {
 	//for (unsigned int i = 0; i < meshes.GetCount(); i++)
 	//{
@@ -348,13 +352,13 @@ AuCarExpErrorCode  AuCarExportDLL::AddExhaust(const AuCarExpArray<AuCarExpMesh*>
 }
 
 //Set the driver and bonnet camera positions
-AuCarExpErrorCode  AuCarExportDLL::AddCameraPositions(const AuCarExpCameraData& driverCam, const AuCarExpCameraData& bonnetCam)
+AuCarExpErrorCode AuCarExportDLL::AddCameraPositions(const AuCarExpCameraData& driverCam, const AuCarExpCameraData& bonnetCam)
 {
 	return AuCarExpErrorCode_Success;
 }
 
 //Export a pair of wheels (either front or back), including the suspension meshes
-AuCarExpErrorCode  AuCarExportDLL::AddWheelPair(const AuCarExpWheelData& wheelData, const bool isFront)
+AuCarExpErrorCode AuCarExportDLL::AddWheelPair(const AuCarExpWheelData& wheelData, const bool isFront)
 {
 	//AuExpManager::Instance()->SaveMesh(wheelData.SuspensionMesh, isFront ? L"suspension_front" : L"suspension_");
 	//AuExpManager::Instance()->SaveMesh(wheelData.RimMesh, isFront ? L"rim_front" : L"rim_rear");
@@ -369,7 +373,7 @@ AuCarExpErrorCode  AuCarExportDLL::AddWheelPair(const AuCarExpWheelData& wheelDa
 }
 
 //Export the chassis meshes
-AuCarExpErrorCode  AuCarExportDLL::AddChassis(const AuCarExpArray<AuCarExpMesh*>& meshes)
+AuCarExpErrorCode AuCarExportDLL::AddChassis(const AuCarExpArray<AuCarExpMesh*>& meshes)
 {
 	//for (unsigned int i = 0; i < meshes.GetCount(); i++)
 	//{

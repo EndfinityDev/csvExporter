@@ -273,7 +273,7 @@
 	"EngineNoise": {"Translation": "Engine Noise", "DataType": "float"},
 	"IntakeNoise": {"Translation": "Intake Noise", "DataType": "float"},
 	"ExhaustNoise": {"Translation": "Exhaust Noise", "DataType": "float"},
-	"EngineRONResult": {"Translation": "Engine RON Rating", "DataType": "float"},
+	"EngineRONResult": {"Translation": "Engine RON Rating", "DataType": "float", "unit": "RON"},
 	"EngineEngineeringTime": {"Translation": "Engine Engineering Time", "DataType": "float"},
 	"EngineProductionUnits": {"Translation": "Engine Production Units", "DataType": "float"},
 	"EngineEngineeringCost": {"Translation": "Engine Engineering Costs", "DataType": "float"},

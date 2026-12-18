@@ -13,7 +13,7 @@ public:
 		MessageBox(NULL, text.c_str(), title.c_str(), 0);
 	}
 
-	static inline void ShowUpdateMessageBox(const std::wstring& text, const std::wstring& title, const std::wstring& updateURL)
+	static inline void ShowOpenDialog(const std::wstring& text, const std::wstring& title, const std::wstring& path)
 	{
 
 		int response = MessageBoxW(
@@ -23,12 +23,12 @@ public:
 			MB_YESNO | MB_ICONQUESTION | MB_TOPMOST
 		);
 
-		if (response == IDYES && !updateURL.empty())
+		if (response == IDYES && !path.empty())
 		{
 			ShellExecuteW(
 				NULL,          // Parent window handle
 				L"open",       // Operation verb
-				updateURL.c_str(), // File/URL target path
+				path.c_str(), // File/URL target path
 				NULL,          // Parameters
 				NULL,          // Default working directory
 				SW_SHOWNORMAL  // Window display state flag

@@ -8,29 +8,42 @@ import traceback
 def main():
     try:
         cwd = ""
+        buildNameAppendix = ""
+
+        skipNext = False
         for i in range(len(sys.argv)):
+            if skipNext:
+                skipNext = False
+                continue
+
             if sys.argv[i] == "--cwd" and len(sys.argv) > (i+1):
+                skipNext = True
                 cwd = sys.argv[i+1]
                 if cwd[-1] == "\\":
                     cwd = cwd[:-1]
-                break
+                continue
+            
+            if sys.argv[i] == "--appendix" and len(sys.argv) > (i+1):
+                skipNext = True
+                buildNameAppendix = sys.argv[i+1]
+                continue
 
         if cwd == "":
             cwd = os.getcwd()
 
-        if not os.path.exists(cwd + "\\Builds\\.Distribution\\Installer"):
-            os.makedirs(cwd + "\\Builds\\.Distribution\\Installer")
+        if not os.path.exists(cwd + f"\\Builds\\.Distribution{buildNameAppendix}\\Installer"):
+            os.makedirs(cwd + f"\\Builds\\.Distribution{buildNameAppendix}\\Installer")
 
         # Binaries
-        binariesArchive = zipfile.ZipFile(cwd + "\\Builds\\.Distribution\\Installer\\binaries.zip", mode="w", compression=zipfile.ZIP_DEFLATED)
+        binariesArchive = zipfile.ZipFile(cwd + f"\\Builds\\.Distribution{buildNameAppendix}\\Installer\\binaries.zip", mode="w", compression=zipfile.ZIP_DEFLATED)
 
-        binariesArchive.write(cwd + "\\Builds\\Release\\csvExporter2_x64.dll", "csvExporter2_x64.dll")
-        binariesArchive.write(cwd + "\\Builds\\Release\\csvExporter2_x86.dll", "csvExporter2_x86.dll")
+        binariesArchive.write(cwd + f"\\Builds\\Release{buildNameAppendix}\\csvExporter2_x64.dll", "csvExporter2_x64.dll")
+        binariesArchive.write(cwd + f"\\Builds\\Release{buildNameAppendix}\\csvExporter2_x86.dll", "csvExporter2_x86.dll")
 
         binariesArchive.close()
         
         # UserFiles
-        userFilesArchive = zipfile.ZipFile(cwd + "\\Builds\\.Distribution\\Installer\\userfiles.zip", mode="w", compression=zipfile.ZIP_DEFLATED)
+        userFilesArchive = zipfile.ZipFile(cwd + f"\\Builds\\.Distribution{buildNameAppendix}\\Installer\\userfiles.zip", mode="w", compression=zipfile.ZIP_DEFLATED)
 
         userFilesArchive.write(cwd + "\\AutomationExportExample\\Resources\\ExportExample.lua", "ExportExample.lua")
         userFilesArchive.write(cwd + "\\AutomationExportExample\\Resources\\csvExporter_dataset.json", "DatasetExample.json")
@@ -51,7 +64,7 @@ def main():
         userFilesArchive.close()
 
         # ReadMe
-        shutil.copy2(cwd + "\\Builds\\Release\\ReadMe.txt", cwd + "\\Builds\\.Distribution\\Installer\\ReadMe.txt")
+        shutil.copy2(cwd + "\\Docs\\ReadMe.txt", cwd + f"\\Builds\\.Distribution{buildNameAppendix}\\Installer\\ReadMe.txt")
         
         print("Packaging installer content complete")
     except:
