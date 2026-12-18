@@ -4,24 +4,21 @@
 ************************************************** */
 
 #include "stdafx.h"
-#include <Shlobj.h>
 #include <fstream>
 #include <sstream>
 
-size_t FindDirDelimiter(std::wstring dir, size_t start)
-{
-	size_t slashPos = dir.find(L"\\", start);
+#include "StringConverter.h"
+#include "FileUtils.h"
+#include "StringUtils.h"
+#include "MessageBoxManager.h"
+#include "JSONFileManager.h"
+#include "DirectoryManager.h"
+#include "ExportPrefs.h"
+#include "ExportCustomParamsManager.h"
 
-	if (slashPos == std::wstring::npos)
-	{
-		return dir.find(L"/", start);
-	}
-
-	return slashPos;
-}
-
+const std::wstring AuExpManager::APPDATA_EXPORTER_DIR = L"\\AutomationGame\\CSVExporter 2";
+const std::wstring AuExpManager::APPDATA_EXPORTER_PREFS_DIR = L"\\AutomationGame\\ExporterPrefs\\";
 const std::wstring AuExpManager::s_IllegalCharacters = L"\\/:?\"<>|";
-
 
 AuExpManager* AuExpManager::s_Instance = nullptr;
 
@@ -30,10 +27,6 @@ AuExpManager::AuExpManager() :
 	m_Module(GetModuleHandle(PROJECT_FILENAME))
 {
 	s_Instance = this;
-
-	//PopulateExportDataHeader();
-
-	//BuildTranslations();
 }
 
 
@@ -41,18 +34,21 @@ AuCarExpErrorCode AuExpManager::Init(const AuCarExpCarData* carData)
 {
 	TCHAR path[MAX_PATH];
 
+	m_LuaFiles.clear();
+
 	m_CarData = carData;
 
 	m_Delimiter = carData->GetStringData(ExporterStringData_CSVDelimiter)->Value;
 	m_Locale = carData->GetStringData(ExporterStringData_Locale)->Value;
+	m_RequireSameCSVHeader = carData->GetBoolData(ExporterBoolData_RequireSameHeader)->Value;
 
-	std::wstring mainDirectory = L"\\AutomationGame\\CSVExporter 2";
+	//std::wstring mainDirectory = L"\\AutomationGame\\CSVExporter 2";
 
 	//get the user's documents directory:
 	if (SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, SHGFP_TYPE_CURRENT, path) == S_OK)
 	{
 		m_ExportDirectory = path;
-		m_ExportDirectory += mainDirectory + L"\\Exports";
+		m_ExportDirectory += APPDATA_EXPORTER_DIR + L"\\Exports";
 	}
 	else
 	{
@@ -61,88 +57,73 @@ AuCarExpErrorCode AuExpManager::Init(const AuCarExpCarData* carData)
 
 
 	m_ExportDirectory += L"\\";
-	//m_ExportDirectory += carData->GetCarName();//TODO: sanitise filename
 
 	// Sanitizing Filename
 	std::wstring exportFileName = m_CarData->GetStringData(ExporterStringData_FileName)->Value;
 
-	for (std::wstring::iterator i = exportFileName.begin(); i < exportFileName.end(); i++)
-	{
-		if (s_IllegalCharacters.find(*i) != std::wstring::npos)
-		{
-			*i = L'_';
-		}
-	}
-
-	if (exportFileName.size() > 1)
-		while (exportFileName[exportFileName.size() - 1] == L' ')
-		{
-			exportFileName.resize(exportFileName.size() - 1);
-
-			if (exportFileName.size() < 2) 
-			{
-				if (exportFileName[0] == L' ')
-					exportFileName = L"_";
-
-				break;
-			}
-		}
-	else
-		if (exportFileName[0] == L' ')
-			exportFileName = L"_";
+	FileUtils::SanitizeFileNameIllegalCharacters(&exportFileName, s_IllegalCharacters);
 
 	//m_ExportDirectory += m_CarData->GetStringData(0)->Value;
 	m_FileName = exportFileName;
 	m_ExportDirectory += exportFileName;
 
-	//ensure target directory exists:
-	DWORD att = GetFileAttributes(m_ExportDirectory.c_str());
-
-	if (att == INVALID_FILE_ATTRIBUTES)
+	if (!DirectoryManager::CheckPathIsDirectory(m_ExportDirectory))
 	{
-		//create directory, one level at a time:
-		size_t slashPos = FindDirDelimiter(m_ExportDirectory, 0);
-		size_t offset = 0;
-
-		while (slashPos != std::wstring::npos)
+		if (!DirectoryManager::TryCreateDirectoryRecursive(m_ExportDirectory))
 		{
-			CreateDirectory(m_ExportDirectory.substr(offset, slashPos - offset).c_str(), nullptr);
-			slashPos = FindDirDelimiter(m_ExportDirectory, slashPos + 1);
+			std::wstring error = L"Could not create directory: ";
+			error += m_ExportDirectory;
+
+			MessageBox(nullptr, error.c_str(), TEXT("Error creating directory"), MB_OK);
+
+			return AuCarExpErrorCode_CouldNotObtainOutputPathFatal;
+		}
+	}
+
+	ConfigureCustomParamData();
+	BuildParamsLuaFile();
+
+	std::wstring customFilePath = path + APPDATA_EXPORTER_DIR + L"\\UserFiles";
+	std::wstring exportParamsPath = customFilePath + L"\\.ExportParams";
+
+	if(!DirectoryManager::CheckPathIsDirectory(customFilePath)) // Loading from resources if UserFiles doesn't exist
+	{
+		if (DirectoryManager::TryCreateDirectoryIfNotExists(customFilePath))
+		{
+			if (!DirectoryManager::TryCreateDirectoryIfNotExists(exportParamsPath))
+			{
+				Logger::GetLogger()->Log(L"Failed to create ExportParams directory: " + exportParamsPath);
+			}
+		}
+		else
+		{
+			Logger::GetLogger()->Log(L"Failed to create UserFiles directory: " + customFilePath);
 		}
 
-		//last one:
-		CreateDirectory(m_ExportDirectory.c_str(), nullptr);
-
-		att = GetFileAttributes(m_ExportDirectory.c_str());
-	}
-
-	if (att == INVALID_FILE_ATTRIBUTES || !(att & FILE_ATTRIBUTE_DIRECTORY))
-	{
-		std::wstring error = L"Could not create directory: ";
-		error += m_ExportDirectory;
-
-		MessageBox(nullptr, error.c_str(), TEXT("Error creating directory"), MB_OK);
-
-		return AuCarExpErrorCode_CouldNotObtainOutputPathFatal;
-	}
-
-
-
-	std::wstring customFilePath = path + mainDirectory + L"\\UserFiles";
-
-	att = GetFileAttributes(customFilePath.c_str());
-	if (att == INVALID_FILE_ATTRIBUTES || !(att & FILE_ATTRIBUTE_DIRECTORY)) // Go straight to loading resources if UserFiles doesn't exist
-	{
-		LoadLuaResource();
-		LoadDataResource();
-		LoadTranslationResource();
+		if (!LoadLuaResource())
+		{
+			return AuCarExpErrorCode_UnknownError;
+		}
+		if (!LoadDataResource())
+		{
+			return AuCarExpErrorCode_UnknownError;
+		}
+		if (!LoadTranslationResource())
+		{
+			return AuCarExpErrorCode_UnknownError;
+		}
 
 		return AuCarExpErrorCode_Success;
 	}
 
+	if (!DirectoryManager::TryCreateDirectoryIfNotExists(exportParamsPath))
+	{
+		Logger::GetLogger()->Log(L"Failed to create ExportParams directory: " + exportParamsPath);
+	}
+
 	// Try to load user files (if given)
 
-	std::wstring luaFileName = carData->GetStringData(ExporterStringData_LuaFileName)->Value; // TODO: support multiple lua files
+	std::wstring luaFileName = carData->GetStringData(ExporterStringData_LuaFileName)->Value;
 	std::wstring dataFileName =	carData->GetStringData(ExporterStringData_DataJSONFileName)->Value;
 	std::wstring translationsFileName = carData->GetStringData(ExporterStringData_TranslationsJSONFileName)->Value;
 
@@ -157,16 +138,18 @@ AuCarExpErrorCode AuExpManager::Init(const AuCarExpCarData* carData)
 	}
 	if (hasValue)
 	{
-		if (!LoadLuaFile(luaFileName, customFilePath))
+		if (!LoadLuaFiles(luaFileName, customFilePath))
 		{
-			ShowMessageBox(L"Failed to load Lua file", L"Error");
+			MessageBoxManager::ShowMessageBox(L"Failed to load Lua file", L"Error");
 			return AuCarExpErrorCode_UnknownError;
 		}
 	}
 	else
 	{
-		// TODO: load resource lua file
-		LoadLuaResource();
+		if (!LoadLuaResource())
+		{
+			return AuCarExpErrorCode_UnknownError;
+		}
 	}
 
 	hasValue = false;
@@ -180,15 +163,18 @@ AuCarExpErrorCode AuExpManager::Init(const AuCarExpCarData* carData)
 	}
 	if (hasValue)
 	{
-		if(!LoadDataFile(dataFileName, customFilePath))
+		if(!LoadDataFiles(dataFileName, customFilePath))
 		{
-			ShowMessageBox(L"Failed to load dataset file", L"Error");
+			MessageBoxManager::ShowMessageBox(L"Failed to load dataset file", L"Error");
 			return AuCarExpErrorCode_UnknownError;
 		}
 	}
 	else
 	{
-		LoadDataResource();
+		if (!LoadDataResource())
+		{
+			return AuCarExpErrorCode_UnknownError;
+		}
 	}
 
 	hasValue = false;
@@ -202,65 +188,123 @@ AuCarExpErrorCode AuExpManager::Init(const AuCarExpCarData* carData)
 	}
 	if (hasValue)
 	{
-		if(!LoadTranslationFile(translationsFileName, customFilePath))
+		if(!LoadTranslationFiles(translationsFileName, customFilePath))
 		{
-			ShowMessageBox(L"Failed to load translation file", L"Error");
+			MessageBoxManager::ShowMessageBox(L"Failed to load translation file", L"Error");
 			return AuCarExpErrorCode_UnknownError;
 		}
 	}
 	else
 	{
-		LoadTranslationResource();
+		if (!LoadTranslationResource())
+		{
+			return AuCarExpErrorCode_UnknownError;
+		}
 	}
 
 	return AuCarExpErrorCode_Success;
 }
 
-std::wstring AuExpManager::ValidateFileName(std::wstring filename, std::wstring defaultExtension)
+void AuExpManager::ConfigureCustomParamData()
 {
-	size_t filenameSize = filename.size();
+	unsigned int stringParameterCount = m_CarData->GetStringDataCount() - ExporterStringData_Count;
+	unsigned int boolParameterCount = m_CarData->GetBoolDataCount() - ExporterBoolData_Count;
 
-	for (size_t i = filenameSize; i > 0; i--)
+	TCHAR path[MAX_PATH];
+	if (SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, SHGFP_TYPE_CURRENT, path) == S_OK)
 	{
-		if (filename[i - 1] != L' ')
-			break;
-		filename[i - 1] = L'\0'; // Remove trailing whitespaces by replacing them with a null terminator
+		std::wstring exportParamDir = path + APPDATA_EXPORTER_DIR + L"\\UserFiles\\.ExportParams";
+		m_ExportCustomParamsGroup = ExportCustomParamsManager::LoadParameterJSONs(exportParamDir, false, false);
 	}
 
-	std::wstring sanitizedName = L"";
-	bool startOfString = true;
-
-	for (size_t i = 0; i < filenameSize; i++)
+	if (stringParameterCount != m_ExportCustomParamsGroup.StringParams.size())
 	{
-		wchar_t currentChar = filename[i];
-
-		if (currentChar == L' ' && startOfString)
-			continue;
-		else
-			startOfString = false;
-
-		//if (currentChar == L'\\' || currentChar == L'\'' || currentChar == L'"' || currentChar == L'/')
-		//	return false;
-
-		sanitizedName += currentChar;
+		Logger::GetLogger()->Log(L"[ExportManager] Encountered mismatch between received and stored export string parameter counts");
+		return;
 	}
 
-	bool hasExtension = false;
-	for (size_t i = 1; i < sanitizedName.size(); i++)
+	if (boolParameterCount != m_ExportCustomParamsGroup.BoolParams.size())
 	{
-		if (sanitizedName[i] == L'.')
+		Logger::GetLogger()->Log(L"[ExportManager] Encountered mismatch between received and stored export boolean parameter counts");
+		return;
+	}
+
+	for (unsigned int i = 0; i < stringParameterCount; i++)
+	{
+		//std::wstring value = StringUtils::SanitizeLuaString(m_CarData->GetStringData(ExporterStringData_Count + i)->Value);
+		std::wstring newValue = m_CarData->GetStringData(ExporterStringData_Count + i)->Value;
+		//if (newValue.size() >= CSVE_CUSTOM_PREFS_STR_MAX_LENGTH)
+		//{
+		//	continue;
+		//}
+		m_ExportCustomParamsGroup.StringParams[i].Value = newValue;
+	}
+
+	for (unsigned int i = 0; i < boolParameterCount; i++)
+	{
+		m_ExportCustomParamsGroup.BoolParams[i].Value = m_CarData->GetBoolData(ExporterBoolData_Count + i)->Value;
+	}
+}
+
+void AuExpManager::BuildParamsLuaFile()
+{
+	unsigned int stringParameterCount = m_CarData->GetStringDataCount() - ExporterStringData_Count;
+	unsigned int boolParameterCount = m_CarData->GetBoolDataCount() - ExporterBoolData_Count;
+
+	std::stringstream paramsLuaStream;
+	paramsLuaStream << "ExportParameters = {\n";
+	paramsLuaStream << "\tStringParameters = {\n\t\t";
+
+	for (unsigned int i = 0; i < stringParameterCount; i++)
+	{
+		std::wstring value = StringUtils::SanitizeLuaString(m_CarData->GetStringData(ExporterStringData_Count + i)->Value);
+
+		if (i != 0)
 		{
-			hasExtension = true;
-			break;
+			paramsLuaStream << ",\n\t\t";
 		}
-	}
 
-	if (!hasExtension)
+		std::string escaped_lua_string = "";
+		for (size_t j = 0; j < value.length(); ++j)
+		{
+			wchar_t c = value[j];
+			if (c >= 0xD800 && c <= 0xDBFF && j + 1 < value.length()) { // High Surrogate
+				wchar_t l = value[++j]; // Low Surrogate
+				unsigned int cp = 0x10000 + ((c - 0xD800) << 10) + (l - 0xDC00);
+				char buf[32];
+				sprintf_s(buf, "\\u{%X}", cp);
+				escaped_lua_string += buf;
+			}
+			else if (c > 127) { // Standard non-ASCII (Unicode BMP)
+				char buf[32];
+				sprintf_s(buf, "\\u{%X}", c);
+				escaped_lua_string += buf;
+			}
+			else { // Standard safe ASCII character
+				escaped_lua_string += (char)c;
+			}
+		}
+
+		paramsLuaStream << StringConverter::to_utf8string(m_ExportCustomParamsGroup.StringParams[i].LuaName) << " = \"" << escaped_lua_string << "\"";
+		//paramsLuaStream << StringConverter::to_utf8string(m_ExportCustomParamsGroup.StringParams[i].LuaName) << " = \"" << StringConverter::to_utf8string(value) << "\"";
+	}
+	paramsLuaStream << "\n\t},";
+
+	paramsLuaStream << "\n\n\tBoolParameters = {\n\t\t";
+	for (unsigned int i = 0; i < boolParameterCount; i++)
 	{
-		sanitizedName += defaultExtension;
-	}
+		bool value = m_CarData->GetBoolData(ExporterBoolData_Count + i)->Value;
 
-	return sanitizedName;
+		if (i != 0)
+		{
+			paramsLuaStream << ",\n\t\t";
+		}
+		paramsLuaStream << StringConverter::to_utf8string(m_ExportCustomParamsGroup.BoolParams[i].LuaName) << " = " << (value ? "true" : "false");
+	}
+	paramsLuaStream << "\n\t}";
+	paramsLuaStream << "\n}\n\0";
+
+	m_LuaFiles.push_back(paramsLuaStream.str());
 }
 
 bool AuExpManager::LoadLuaResource()
@@ -275,51 +319,53 @@ bool AuExpManager::LoadLuaResource()
 	}
 
 	unsigned int size = SizeofResource(m_Module, hRes);
-	size++; // Null terminator
-	m_LuaFileLength = size;
+	//size++; // Null terminator
+	//m_LuaFileLength = size;
 	//m_LuaFile.reserve(m_LuaFileLength);
 
 	hResourceLoaded = LoadResource(m_Module, hRes);
-	//const char* tempRes = (char*)LockResource(hResourceLoaded);
-	m_LuaFile = (char*)LockResource(hResourceLoaded);
-
-	//for (size_t i = 0; i < m_LuaFileLength - 1; i++)
-	//{
-	//	m_LuaFile += tempRes[i];
-	//}
-	//m_LuaFile += "\0";
-
-	//std::wstring wdata;
-	//wdata.resize(size * 2, 0);
-	//int result = MultiByteToWideChar(CP_UTF8, 0, data, strlen(data), &wdata[0], wdata.size());
-
-	//if (result <= 0)
-	//{
-	//	throw new std::exception("Failed to convert resource to wide char. File: ExportManager.cpp, line: " + __LINE__);
-	//}
-
-	/*
-	if ((size + 1) <= stringBuffer.GetCount())
-	{
-		for (unsigned int i = 0; i < size; i++)
-		{
-			stringBuffer[i] = data[i];
-		}
-
-		stringBuffer[size] = '\0';
-	}
-	*/
+	//m_LuaFile = (char*)LockResource(hResourceLoaded);
+	m_LuaFiles.emplace_back((char*)LockResource(hResourceLoaded), size);
 
 	UnlockResource(hResourceLoaded);
+	return true;
+}
 
-	//m_LuaFile = wdata;
+bool AuExpManager::LoadLuaFiles(const std::wstring& fileNames, const std::wstring& path)
+{
+	std::vector<std::wstring> splitFileNames = StringUtils::SplitByCharW(fileNames, L',');
+	if (splitFileNames.size() == 0)
+	{
+		return false;
+	}
+
+	for (const std::wstring& fileName : splitFileNames)
+	{
+		std::wstring trimmedFileName = StringUtils::Trim(fileName);
+		if (trimmedFileName.empty())
+		{
+			continue;
+		}
+		if (trimmedFileName == L"*")
+		{
+			if (!LoadLuaResource())
+			{
+				return false;
+			}
+			continue;
+		}
+		if (!LoadLuaFile(trimmedFileName, path))
+		{
+			return false;
+		}
+	}
 
 	return true;
 }
 
-bool AuExpManager::LoadLuaFile(std::wstring filename, std::wstring path)
+bool AuExpManager::LoadLuaFile(const std::wstring& filename, const std::wstring& path)
 {
-	std::wstring sanitizedName = ValidateFileName(filename, L".lua");
+	std::wstring sanitizedName = FileUtils::SanitizeFileNameWithExtension(filename, L".lua");
 
 	std::wstring fullFilePath = path + L'\\' + sanitizedName;
 	std::ifstream file(fullFilePath.c_str(), std::ifstream::in | std::ifstream::binary);
@@ -327,19 +373,12 @@ bool AuExpManager::LoadLuaFile(std::wstring filename, std::wstring path)
 	if (!file.is_open())
 		return false;
 
-	// get the length of the file
-	//file.seekg(0, std::ifstream::end);
-	//m_LuaFileLength = file.tellg();
-	//file.seekg(0, std::ifstream::beg);
-
-	//file >> m_LuaFile;
 	std::stringstream tempLuaFile;
 	tempLuaFile << file.rdbuf();
-	m_LuaFile = tempLuaFile.str();
+	//m_LuaFile = tempLuaFile.str();
+	m_LuaFiles.push_back(tempLuaFile.str());
 
 	file.close();
-
-	m_LuaFileLength = m_LuaFile.size();
 
 	return true;
 }
@@ -362,7 +401,7 @@ bool AuExpManager::LoadDataResource()
 	char* dataA = (char*)LockResource(hResourceLoaded);
 
 	std::wstring dataW;
-	dataW.resize(size * 2, 0);
+	dataW.resize(size * sizeof(wchar_t), 0);
 	int result = MultiByteToWideChar(CP_UTF8, 0, dataA, strlen(dataA), &dataW[0], dataW.size());
 
 	if (result <= 0)
@@ -370,77 +409,155 @@ bool AuExpManager::LoadDataResource()
 		throw new std::exception("Failed to convert resource to wide char. File: ExportManager.cpp, line: " + (__LINE__ - 4));
 	}
 
-	return ParseDataJSON(dataW);
-}
+	//return ParseDataJSON(dataW);
 
-bool AuExpManager::LoadDataFile(std::wstring filename, std::wstring path)
-{
-	std::wstring sanitizedName = ValidateFileName(filename, L".json");
-
-	std::wstring fullFilePath = path + L'\\' + sanitizedName;
-	std::wifstream file(fullFilePath.c_str(), std::ifstream::in | std::ifstream::binary);
-
-	if (!file.is_open())
-		return false;
-
-	// get the length of the file
-	//file.seekg(0, std::ifstream::end);
-	//m_LuaFileLength = file.tellg();
-	//file.seekg(0, std::ifstream::beg);
-
-	//file >> m_LuaFile;
-	std::wstringstream tempFile;
-	tempFile << file.rdbuf();
-
-	file.close();
-
-	return ParseDataJSON(tempFile.str());
-}
-
-bool AuExpManager::ParseDataJSON(std::wstring json)
-{
-	//efc::CJSONReturnStatus status(efc::CJSONReturnStatus::Code::OK);
-	//std::wstring errorMessage = L"";
-	efc::CJSONResult jresult = efc::CJSONReader::FromString(json);
-	const efc::CJSONDict* dict = jresult.Dictionary;
-
-	if (jresult.Status.GetCode() != efc::CJSONReturnStatus::Code::OK)
+	json jsonData;
+	if (!JSONFileManager::TryParseJSONData(dataW, &jsonData))
 	{
-		ShowMessageBox(jresult.ErrorMessage, L"Failed to parse JSON");
+		return false;
+	}
+	return LoadDataJSON(jsonData);
+}
+
+bool AuExpManager::LoadDataFiles(const std::wstring& fileNames, const std::wstring& path)
+{
+	std::vector<std::wstring> splitFileNames = StringUtils::SplitByCharW(fileNames, L',');
+	if (splitFileNames.size() == 0)
+	{
 		return false;
 	}
 
-	const std::unordered_map<efc::CJString, efc::CJSONObject*>* dictMap = dict->GetMap();
-
-	efc::CJSONObject* tempObj;
-	for (const auto& pair : *dictMap)
+	for (const std::wstring& fileName : splitFileNames)
 	{
-		tempObj = pair.second;
-		if (tempObj->GetType() != efc::CJSONType::Array)
+		std::wstring trimmedFileName = StringUtils::Trim(fileName);
+		if (trimmedFileName.empty())
+		{
+			continue;
+		}
+		if (trimmedFileName == L"*")
+		{
+			if (!LoadDataResource())
+			{
+				return false;
+			}
+			continue;
+		}
+		if (!LoadDataFile(trimmedFileName, path))
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+bool AuExpManager::LoadDataFile(const std::wstring& filename, const std::wstring& path)
+{
+	json jsonData;
+	if (!JSONFileManager::TryParseJSONFile(filename, path, &jsonData))
+	{
+		return false;
+	}
+
+	return LoadDataJSON(jsonData);
+}
+
+bool AuExpManager::LoadDataEntryFromJSON(const std::string& entryKey, const json& entryValue)
+{
+	if (!entryValue.is_object()) // Verify inner object
+	{
+		return false;
+	}
+
+	std::wstring luaName = StringConverter::to_wstring(entryKey);
+
+	if (!(entryValue.contains("Translation") && entryValue["Translation"].is_string()))
+	{
+		return false;
+	}
+	auto& translationValue = entryValue["Translation"].get<std::string>(); // Inner object search by key
+	std::wstring translation = StringConverter::to_wstring(translationValue);
+
+	if (!(entryValue.contains("DataType") && entryValue["DataType"].is_string()))
+	{
+		return false;
+	}
+	auto& dataTypeValue = entryValue["DataType"].get<std::string>(); // Inner object search by key
+	std::wstring dataTypeString = StringConverter::to_wstring(dataTypeValue);
+	CSVDataType dataType = ParseDataType(dataTypeString);
+	if (dataType == CSVDataType::UNKNOWN)
+	{
+		Logger::GetLogger()->Log(L"[ExportManager] Encountered unknown CSV data type: " + dataTypeString);
+		return false;
+	}
+
+	bool doNotTranslate = false;
+	if (entryValue.contains("DoNotTranslate") && entryValue["DoNotTranslate"].is_boolean())
+	{
+		doNotTranslate = entryValue["DoNotTranslate"].get<bool>();
+	}
+
+	m_LuaData.emplace_back(translation, luaName, dataType, doNotTranslate);
+	return true;
+}
+
+bool AuExpManager::LoadDataEntriesFromJSON(const json& arrayObject)
+{
+	if (!arrayObject.is_object()) // Verify object
+	{
+		return false;
+	}
+
+	for (const auto& entryPair : arrayObject.items()) // Iterate over every item in the object, old implementation only took the first one
+	{
+		auto& entryKey = entryPair.key(); // Outer object key
+		auto& entryValue = entryPair.value(); // Inner object
+		if(!LoadDataEntryFromJSON(entryKey, entryValue))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool AuExpManager::LoadDataJSON(const json& jsonData)
+{
+	for (const auto& items : jsonData.items()) // Data, etc.
+	{
+		//auto& key = items.key();
+		auto& value = items.value();
+
+		bool isObject = value.is_object();
+
+		if (!value.is_structured()) // Data, etc. as array or object
 		{
 			return false;
 		}
 
-		efc::CJSONList* tempList = (efc::CJSONList*)tempObj;
-		std::vector<efc::CJSONObject*>* tempListVector = tempList->GetList();
-
-		for (size_t i = 0; i < tempListVector->size(); i++)
+		if (isObject)
 		{
-			tempObj = tempListVector->at(i);
-			if (tempObj->GetType() != efc::CJSONType::Dictionary)
+			if (value.contains("Translation") && value.contains("DataType"))
+			{
+				if (!LoadDataEntryFromJSON(items.key(), value))
+				{
+					return false;
+				}
+				continue;
+			}
+			if (!LoadDataEntriesFromJSON(value))
 			{
 				return false;
 			}
-
-			efc::CJSONDict* tempDict = (efc::CJSONDict*)tempObj;
-
-			auto& innerPair = tempDict->GetMap()->begin();
-			std::wstring luaName = innerPair->first;
-			efc::CJSONDict* innerDict = (efc::CJSONDict*)innerPair->second;
-			std::wstring translation = innerDict->Get<efc::CJSONString>(L"Translation")->GetValue();
-			std::wstring typeString = innerDict->Get<efc::CJSONString>(L"DataType")->GetValue();
-			DataType dataType = ParseDataType(typeString);
-			m_LuaData.push_back(LuaDataHeader(translation, luaName, dataType));
+		}
+		else
+		{
+			for (const auto& arrayObject : value) // Object in array
+			{
+				if (!LoadDataEntriesFromJSON(arrayObject))
+				{
+					return false;
+				}
+			}
 		}
 	}
 	return true;
@@ -464,7 +581,7 @@ bool AuExpManager::LoadTranslationResource()
 	char* dataA = (char*)LockResource(hResourceLoaded);
 
 	std::wstring dataW;
-	dataW.resize(size * 2, 0);
+	dataW.resize(size * sizeof(wchar_t), 0);
 	int result = MultiByteToWideChar(CP_UTF8, 0, dataA, strlen(dataA), &dataW[0], dataW.size());
 
 	if (result <= 0)
@@ -472,71 +589,92 @@ bool AuExpManager::LoadTranslationResource()
 		throw new std::exception("Failed to convert resource to wide char. File: ExportManager.cpp, line: " + (__LINE__ - 4));
 	}
 
-	return ParseTranslationJSON(dataW);
-}
-
-bool AuExpManager::LoadTranslationFile(std::wstring filename, std::wstring path)
-{
-	std::wstring sanitizedName = ValidateFileName(filename, L".json");
-
-	std::wstring fullFilePath = path + L'\\' + sanitizedName;
-	std::wifstream file(fullFilePath.c_str(), std::ifstream::in | std::ifstream::binary);
-
-	if (!file.is_open())
-		return false;
-
-	// get the length of the file
-	//file.seekg(0, std::ifstream::end);
-	//m_LuaFileLength = file.tellg();
-	//file.seekg(0, std::ifstream::beg);
-
-	//file >> m_LuaFile;
-	std::wstringstream tempFile;
-	tempFile << file.rdbuf();
-
-	file.close();
-
-	return ParseTranslationJSON(tempFile.str());
-}
-
-bool AuExpManager::ParseTranslationJSON(std::wstring json)
-{
-	//efc::CJSONReturnStatus status(efc::CJSONReturnStatus::Code::OK);
-	//std::wstring errorMessage = L"";
-	efc::CJSONResult jresult = efc::CJSONReader::FromString(json);
-	const efc::CJSONDict* dict = jresult.Dictionary;
-
-	if (jresult.Status.GetCode() != efc::CJSONReturnStatus::Code::OK)
+	json jsonData;
+	if (!JSONFileManager::TryParseJSONData(dataW, &jsonData))
 	{
-		ShowMessageBox(jresult.ErrorMessage, L"Failed to parse JSON");
+		return false;
+	}
+	return LoadTranslationJSON(jsonData);
+}
+
+bool AuExpManager::LoadTranslationFiles(const std::wstring& fileNames, const std::wstring& path)
+{
+	std::vector<std::wstring> splitFileNames = StringUtils::SplitByCharW(fileNames, L',');
+	if (splitFileNames.size() == 0)
+	{
 		return false;
 	}
 
-	const std::unordered_map<efc::CJString, efc::CJSONObject*>* dictMap = dict->GetMap();
-
-	efc::CJSONObject* tempObj;
-	for (const auto& pair : *dictMap)
+	for (const std::wstring& fileName : splitFileNames)
 	{
-		tempObj = pair.second;
-		if (tempObj->GetType() != efc::CJSONType::Dictionary)
+		std::wstring trimmedFileName = StringUtils::Trim(fileName);
+		if (trimmedFileName.empty())
+		{
+			continue;
+		}
+		if (trimmedFileName == L"*")
+		{
+			if (!LoadTranslationResource())
+			{
+				return false;
+			}
+			continue;
+		}
+		if (!LoadTranslationFile(trimmedFileName, path))
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+bool AuExpManager::LoadTranslationFile(const std::wstring& filename, const std::wstring& path)
+{
+	json jsonData;
+	if (!JSONFileManager::TryParseJSONFile(filename, path, &jsonData))
+	{
+		return false;
+	}
+
+	return LoadTranslationJSON(jsonData);
+}
+
+bool AuExpManager::LoadTranslationJSON(const json& jsonData)
+{
+	for (const auto& items : jsonData.items()) // Translations, etc.
+	{
+		const auto& value = items.value();
+
+		if (value.is_string())
+		{
+			auto& key = items.key();
+			std::wstring keyWString = StringConverter::to_wstring(key);
+			auto& valueString = value.get<std::string>();
+			std::wstring valueWString = StringConverter::to_wstring(valueString);
+
+			m_Translations.emplace(keyWString, valueWString);
+			continue;
+		}
+
+		if (!value.is_object())
 		{
 			return false;
 		}
 
-		efc::CJSONDict* tempDict = (efc::CJSONDict*)tempObj;
-		std::unordered_map<efc::CJString, efc::CJSONObject*>* tempMap = tempDict->GetMap();
-
-		for (const auto& pair : *tempMap)
+		for (const auto& translationPair : value.items())
 		{
-			tempObj = pair.second;
-			if (tempObj->GetType() != efc::CJSONType::String)
+			auto& key = translationPair.key();
+			auto& value = translationPair.value();
+			if (!value.is_string())
 			{
 				return false;
 			}
+			std::wstring keyWString = StringConverter::to_wstring(key);
+			auto& valueString = value.get<std::string>();
+			std::wstring valueWString = StringConverter::to_wstring(valueString);
 
-			efc::CJSONString* tempStr = (efc::CJSONString*)tempObj;
-
-			m_Translations.emplace(pair.first, tempStr->GetValue());
+			m_Translations.emplace(keyWString, valueWString);
 		}
 	}
 	return true;
@@ -550,220 +688,29 @@ void AuExpManager::EndExport()
 
 	ExportInternal();
 
-	/*
-	TCHAR path[MAX_PATH];
-	if (SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, SHGFP_TYPE_CURRENT, path) == S_OK)
-	{
-		std::wstring prefsFilePath = path;
-		prefsFilePath += L"\\AutomationGame\\ExporterPrefs";
-
-		DWORD att = GetFileAttributes(prefsFilePath.c_str());
-
-		if (att == INVALID_FILE_ATTRIBUTES)
-		{
-			//create directory, one level at a time:
-			size_t slashPos = FindDirDelimiter(prefsFilePath, 0);
-			size_t offset = 0;
-
-			while (slashPos != std::wstring::npos)
-			{
-				CreateDirectory(prefsFilePath.substr(offset, slashPos - offset).c_str(), nullptr);
-				slashPos = FindDirDelimiter(prefsFilePath, slashPos + 1);
-			}
-
-			//last one:
-			CreateDirectory(prefsFilePath.c_str(), nullptr);
-
-			att = GetFileAttributes(prefsFilePath.c_str());
-		}
-
-		if (att != INVALID_FILE_ATTRIBUTES && att & FILE_ATTRIBUTE_DIRECTORY)
-		{
-			//directory exists, all good to go:
-
-			std::wstring boolPrefsFilePath = prefsFilePath + L"\\csvExporter.prefs";
-
-			FILE* prefsFile;
-			_wfopen_s(&prefsFile, boolPrefsFilePath.c_str(), L"wb");
-
-			if (prefsFile)
-			{
-				ExportPrefs prefs;
-				prefs.PrefsVersion = EXPPREFSVERSION;
-				prefs.PrefsFlags = 0b00000000 | (m_CarData->GetBoolData(0)->Value << 0) | (m_CarData->GetBoolData(1)->Value << 1);
-
-				fwrite(&prefs, sizeof(prefs), 1, prefsFile);
-
-				fclose(prefsFile);
-			}
-		}
-	}
-	*/
-
 	m_IsExportInProcess = false;
 }
 
 void AuExpManager::ExportInternal()
 {
-	/*
-	m_FileName = m_CarData->GetStringData(0)->Value;
-
-	for (std::wstring::iterator i = m_FileName.begin(); i < m_FileName.end(); i++)
-	{
-		if (IllegalCharacters.find(*i) != std::wstring::npos)
-		{
-			*i = L'_';
-		}
-	}
-	
-	m_Delimiter = m_CarData->GetStringData(1)->Value;
-	*/
-	m_LuaFile = ""; // Free memory of the Lua file since we don't need it anymore
+	m_LuaFiles.clear();
 
 	BuildSingleCSV();
 
-
-	TCHAR path[MAX_PATH];
-
-	std::wstring prefsDir;
-
-	//get the user's documents directory:
-	if (SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, SHGFP_TYPE_CURRENT, path) == S_OK)
-	{
-		prefsDir = path;
-		prefsDir += L"\\AutomationGame\\ExporterPrefs\\";
-
-		DWORD att = GetFileAttributes(prefsDir.c_str());
-
-		if (att == INVALID_FILE_ATTRIBUTES)
-		{
-			//create directory, one level at a time:
-			size_t slashPos = FindDirDelimiter(prefsDir, 0);
-			size_t offset = 0;
-
-			while (slashPos != std::wstring::npos)
-			{
-				CreateDirectory(prefsDir.substr(offset, slashPos - offset).c_str(), nullptr);
-				slashPos = FindDirDelimiter(prefsDir, slashPos + 1);
-			}
-
-			//last one:
-			CreateDirectory(prefsDir.c_str(), nullptr);
-
-			att = GetFileAttributes(prefsDir.c_str());
-		}
-
-		if (att == INVALID_FILE_ATTRIBUTES || !(att & FILE_ATTRIBUTE_DIRECTORY))
-		{
-			return;
-		}
-
-		std::wstring prefsFile = prefsDir + L"CSVExporter2.prefs";
-
-		FILE* file;
-		errno_t err = _wfopen_s(&file, prefsFile.c_str(), L"wb");
-
-		if (err || !file)
-			return;
-
-		ExportPrefs prefs;
-
-		std::wstring delimiter = m_CarData->GetStringData(ExporterStringData_CSVDelimiter)->Value;
-		if (delimiter.size() == 1)
-		{
-			prefs.Delimiter = delimiter[0];
-		}
-
-		std::wstring luaFile = m_CarData->GetStringData(ExporterStringData_LuaFileName)->Value;
-		if (luaFile.size() < PREFS_FILE_MAX_LENGTH)
-		{
-			for (size_t i = 0; i < luaFile.size(); i++)
-			{
-				prefs.LuaFile[i] = luaFile[i];
-			}
-		}
-
-		std::wstring dataFile = m_CarData->GetStringData(ExporterStringData_DataJSONFileName)->Value;
-		if (dataFile.size() < PREFS_FILE_MAX_LENGTH)
-		{
-			for (size_t i = 0; i < dataFile.size(); i++)
-			{
-				prefs.DataFile[i] = dataFile[i];
-			}
-		}
-
-		std::wstring translationsFile = m_CarData->GetStringData(ExporterStringData_TranslationsJSONFileName)->Value;
-		if (translationsFile.size() < PREFS_FILE_MAX_LENGTH)
-		{
-			for (size_t i = 0; i < translationsFile.size(); i++)
-			{
-				prefs.TranslationsFile[i] = translationsFile[i];
-			}
-		}
-
-		std::wstring localeName = m_Locale;
-		if (localeName.size() < PREFS_LOCALE_MAX_LENGTH)
-		{
-			for (size_t i = 0; i < localeName.size(); i++)
-			{
-				prefs.Locale[i] = localeName[i];
-			}
-		}
-
-		fwrite(&prefs, sizeof(prefs), 1, file);
-		fclose(file);
-	}
+	ExportPrefs::TryWriteToFile(m_CarData, m_Locale);
+	//ExportCustomBoolParamPrefs::TryWriteToFile(ExportCustomBoolParamPrefs::FromExportParams(m_ExportCustomParamsGroup.BoolParams), APPDATA_EXPORTER_PREFS_DIR);
+	ExportCustomParamsManager::TrySaveParamsGroup(m_ExportCustomParamsGroup, APPDATA_EXPORTER_PREFS_DIR);
 }
 
 
 void AuExpManager::BuildSingleCSV()
 {
-	//LuaData exportData;
-	//exportData.Add(m_GeneralData);
+	CSVManager csvManager(m_ExportDirectory + L"\\" + m_FileName + L".csv", m_Delimiter, m_RequireSameCSVHeader);
 
-	//FillTableData(exportData);
-
-	CSVManager csvManager(m_ExportDirectory + L"\\" + m_FileName + L".csv", m_Delimiter);
-
-	csvManager.BindData(&m_LuaData);
-	csvManager.Save();
+	//csvManager.BindData(&m_LuaData);
+	csvManager.Save(m_LuaData);
 }
 
-/*
-void AuExpManager::FillTableData(LuaData& data)
-{
-	std::wstring ret;
-
-	for (uint32_t i = 0; i < data.Size(); i++)
-	{
-		ret = L"???";
-
-		switch (data[i].DataType)
-		{
-		case DataType_String:
-			TryGetStringData(data[i].HeaderName, ret);
-			break;
-
-		case DataType_Float:
-			TryGetFloatDataString(data[i].HeaderName, &ret);
-			break;
-
-		case DataType_ExporterVersion:
-			ret = EXPVERSIONWS;
-			break;
-
-		case DataType_CarName:
-			ret = m_CarData->GetCarName();
-			break;
-
-		default:
-			break;
-		}
-		GetTranslation(&ret);
-		data[i].SetData(ret);
-	}
-}
-*/
 
 void AuExpManager::AddImage(const AuCarExpTexture* texture)
 {
@@ -773,7 +720,7 @@ void AuExpManager::AddImage(const AuCarExpTexture* texture)
 	}
 
 	//only add unique textures
-	for (unsigned int i = 0; i < m_AllImages.size(); i++)
+	for (size_t i = 0; i < m_AllImages.size(); i++)
 	{
 		if (m_AllImages[i] == texture)
 		{
@@ -786,7 +733,7 @@ void AuExpManager::AddImage(const AuCarExpTexture* texture)
 
 void AuExpManager::SaveImages()
 {
-	for (unsigned int i = 0; i < m_AllImages.size(); i++)
+	for (size_t i = 0; i < m_AllImages.size(); i++)
 	{
 		AuExpImage::SaveImageFile(m_AllImages[i], m_ExportDirectory.c_str());
 	}
@@ -797,14 +744,28 @@ void AuExpManager::SaveMesh(const AuCarExpMesh* mesh, const wchar_t* name)
 	return;
 }
 
+const wchar_t* AuExpManager::GetExportDirectory()
+{
+	TCHAR path[MAX_PATH];
+	if (SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, SHGFP_TYPE_CURRENT, path) == S_OK)
+	{
+		std::wstring exportDirectory = path + APPDATA_EXPORTER_DIR + L"\\Exports";
+		return exportDirectory.c_str();
+	}
+	else
+	{
+		return L"";
+	}
+}
+
 void AuExpManager::AddLuaFloatData(const AuCarExpArray<AuCarExpLuaFloatData>& Data)
 {
 	if (Data.GetCount() > 0)
 		m_LuaDataAdded = true;
 
-	for (int i = 0; i < Data.GetCount(); i++)
+	for (size_t i = 0; i < Data.GetCount(); i++)
 	{
-		m_LuaFloatData[Data[i].ValueName] = Data[i].Value;
+		m_LuaFloatData[Data[static_cast<unsigned int>(i)].ValueName] = Data[static_cast<unsigned int>(i)].Value;
 	}
 }
 
@@ -813,9 +774,9 @@ void AuExpManager::AddLuaStringData(const AuCarExpArray<AuCarExpLuaStringData>& 
 	if (Data.GetCount() > 0)
 		m_LuaDataAdded = true;
 
-	for (int i = 0; i < Data.GetCount(); i++)
+	for (size_t i = 0; i < Data.GetCount(); i++)
 	{
-		m_LuaStringData[Data[i].ValueName] = Data[i].Buffer;
+		m_LuaStringData[Data[static_cast<unsigned int>(i)].ValueName] = Data[static_cast<unsigned int>(i)].Buffer;
 	}
 }
 
@@ -862,37 +823,33 @@ void AuExpManager::AddLuaFiles(const AuCarExpArray<AuCarLuaDataFile>& data)
 {
 	size_t fileCount = data.GetCount();
 
+	std::locale locale(std::locale(std::locale::classic(), new std::codecvt_utf8_utf16<wchar_t>));
+	if (!m_Locale.empty())
+	{
+		std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>, wchar_t> converter;
+		std::string localeNameA = converter.to_bytes(m_Locale);
+		try
+		{
+			std::locale baseLocale(localeNameA);
+			//std::locale localeWithUTF16(baseLocale, new std::codecvt_utf8_utf16<wchar_t>);
+			locale = std::locale(baseLocale, new std::codecvt_utf8_utf16<wchar_t>);
+			//outputFile.imbue(localeWithUTF16);
+		}
+		catch (const std::runtime_error&)
+		{
+			//outputFile.imbue(std::locale(std::locale::classic(), new std::codecvt_utf8_utf16<wchar_t>));
+			//locale = std::locale(std::locale::classic(), new std::codecvt_utf8_utf16<wchar_t>);
+			Logger::GetLogger()->Log(L"[ExportManager] Failed to set Lua file locale, using default");
+		}
+	}
 
 	for (size_t i = 0; i < fileCount; i++)
 	{
-		std::ofstream file(m_ExportDirectory + L"\\" + data[i].FileName);
-		file.write(data[i].Buffer, data[i].BufferSize);
+		std::ofstream file(m_ExportDirectory + L"\\" + data[static_cast<unsigned int>(i)].FileName, std::ios::trunc | std::ios::binary);
+		file.imbue(locale);
+		file.write(data[static_cast<unsigned int>(i)].Buffer, data[static_cast<unsigned int>(i)].BufferSize);
 		file.close();
 	}
-
-
-	/*
-	FileManager fileManager;
-
-	for (int i = 0; i < data.GetCount(); i++)
-	{
-		m_LuaFDataFiles[data[i].FileName] = data[i];
-
-		AuCarLuaDataFile& File = data[i];
-
-		std::wstring FileName = File.FileName;
-		//FileName = TextUtils::SanitiseFileName(FileName);
-		//FILE* OutFile; //= m_FileManager->OpenFile(m_Directory + L"/" + FileName, L"wb");
-		FILE* OutFile = fileManager.OpenFile((FileName).c_str(), L"wb");
-		if (!OutFile)
-		{
-			return;
-		}
-
-		fwrite(File.Buffer, 1, File.BufferSize, OutFile);
-
-	}
-	*/
 }
 
 void AuExpManager::GetTranslation(std::wstring* ret)
@@ -901,9 +858,4 @@ void AuExpManager::GetTranslation(std::wstring* ret)
 		return;
 
 	*ret = m_Translations[*ret];
-}
-
-void AuExpManager::ShowMessageBox(std::wstring text, std::wstring title)
-{
-	MessageBox(NULL, text.c_str(), title.c_str(), 0);
 }

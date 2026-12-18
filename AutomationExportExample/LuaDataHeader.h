@@ -6,18 +6,20 @@
 struct LuaDataHeader
 {
 
-	LuaDataHeader(std::wstring title, std::wstring name, DataType type) 
+	LuaDataHeader(std::wstring title, std::wstring name, CSVDataType type, bool doNotTranslate = false) 
 	{
 		HeaderTitle = title;
 		HeaderName = name;
-		DataType = type;
+		CSVDataType = type;
+		DoNotTranslate = doNotTranslate;
 	}
 
 	//void SetData(std::wstring data) { Data = data; }
 
 	std::wstring HeaderTitle;
 	std::wstring HeaderName;
-	DataType DataType;
+	CSVDataType CSVDataType;
+	bool DoNotTranslate;
 
 	//std::wstring Data;
 };

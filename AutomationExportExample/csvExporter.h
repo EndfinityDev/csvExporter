@@ -8,4 +8,8 @@
 #include <vector>
 #include <map>
 
+#ifndef CSVE_ALRILMA_BUILD
 #include "..\Include\AuCarExport.h"
+#else
+#include "..\Include\AuCarExport_AlRilma.h"
+#endif

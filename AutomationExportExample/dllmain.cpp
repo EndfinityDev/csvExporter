@@ -5,14 +5,23 @@
 
 
 #include "stdafx.h"
-
-#include "..\Include\AuCarExportDLL.h"
-
-#include "EXPVERSION.h"
 #include <ShlObj.h>
-#include "ExportManager.h"
-#include "CJSONReader.h"
 
+#ifndef CSVE_ALRILMA_BUILD
+#include "..\Include\AuCarExportDLL.h"
+#else
+#include "..\Include\AuCarExportDLL_AlRilma.h"
+#endif
+
+#if defined(_M_X64) || defined(_M_AMD64)
+	#define ARCHITECHTURE_x64
+#endif
+
+#include "BuildDate.h"
+#include "ExportManager.h"
+#include "VersionChecker.h"
+#include "ExportPrefs.h"
+#include "ExportCustomParamsManager.h"
 
 //Gets the plugin name, to be displayed in the drop-down list of available plugins
 AuCarExpErrorCode AuCarExportDLL::GetExporterName(AuCarExpArray<wchar_t>& name, wchar_t const* locale)
@@ -36,9 +45,12 @@ AuCarExpErrorCode AuCarExportDLL::GetExporterName(AuCarExpArray<wchar_t>& name, 
 //This is for display in the UI only (to help when users report bugs, etc.). Automation does nothing else with this information.
 AuCarExpErrorCode AuCarExportDLL::GetExporterVersion(unsigned int* VersionNumber)
 {
-	*VersionNumber = EXPVERSION;
+	//*VersionNumber = EXPVERSION;
+	*VersionNumber = BUILD_DATE_INT;
 
-	//CheckExporterVersion();
+#ifdef ARCHITECHTURE_x64
+	VersionChecker::RunVersionCheck();
+#endif
 
 	return AuCarExpErrorCode_Success;
 }
@@ -46,8 +58,20 @@ AuCarExpErrorCode AuCarExportDLL::GetExporterVersion(unsigned int* VersionNumber
 //Gets the number of user-supplied strings that the plugin will be requesting
 AuCarExpErrorCode AuCarExportDLL::GetRequiredStringDataCount(unsigned int* retCount)
 {
-	//we will want to get 3 lots of string information from the user:
+	Logger::CreateLogger(L"CSVExporter-PreInit.log", true);
+	Logger::GetLogger()->Log(L"GetRequiredStringDataCount");
+
 	*retCount = ExporterStringData_Count;
+
+	TCHAR path[MAX_PATH];
+	if (SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, SHGFP_TYPE_CURRENT, path) == S_OK)
+	{
+		std::wstring exportParamDir = path + AuExpManager::APPDATA_EXPORTER_DIR + L"\\UserFiles\\.ExportParams";
+		ExportCustomParamsGroup exportParams = ExportCustomParamsManager::LoadParameterJSONs(exportParamDir, false, false);
+		*retCount += exportParams.StringParams.size();
+	}
+
+	Logger::FreeLogger();
 
 	return AuCarExpErrorCode_Success;
 }
@@ -55,10 +79,26 @@ AuCarExpErrorCode AuCarExportDLL::GetRequiredStringDataCount(unsigned int* retCo
 //Gets the user-supplied string information
 AuCarExpErrorCode AuCarExportDLL::GetRequiredStringData(AuCarExpArray<AuCarExpUIStringData>& stringData, wchar_t const* locale)
 {
-	if (stringData.GetCount() != ExporterStringData_Count)
+	Logger::CreateLogger(L"CSVExporter-PreInit.log", false);
+	Logger::GetLogger()->Log(L"GetRequiredStringData");
+
+	unsigned int stringDataCount = ExporterStringData_Count;
+
+	ExportCustomParamsGroup exportParams;
+
+	TCHAR path[MAX_PATH];
+	if (SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, SHGFP_TYPE_CURRENT, path) == S_OK)
+	{
+		std::wstring exportParamDir = path + AuExpManager::APPDATA_EXPORTER_DIR + L"\\UserFiles\\.ExportParams";
+		exportParams = ExportCustomParamsManager::LoadParameterJSONs(exportParamDir, true, false);
+		stringDataCount += exportParams.StringParams.size();
+	}
+
+	if (stringData.GetCount() != stringDataCount)
 	{
 		//Automation has not given us the number of items we asked for
 		//(this should never happen)
+		Logger::FreeLogger();
 		return AuCarExpErrorCode_UnknownError;
 	}
 
@@ -70,66 +110,28 @@ AuCarExpErrorCode AuCarExportDLL::GetRequiredStringData(AuCarExpArray<AuCarExpUI
 	//wcscpy_s(stringData[1].Label, L"Engine Name");//label
 	//wcscpy_s(stringData[1].Value, L"");//default value, containing wildcards to be filled with information from Automation
 
-	ExportPrefs prefs;
-
-	TCHAR path[MAX_PATH];
-
-	std::wstring prefsDir;
-
-	//get the user's documents directory:
-	if (SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, SHGFP_TYPE_CURRENT, path) == S_OK)
-	{
-		prefsDir = path;
-		prefsDir += L"\\AutomationGame\\ExporterPrefs\\";
-
-		std::wstring prefsFile = prefsDir + L"CSVExporter2.prefs";
-
-		FILE* file;
-		errno_t err = _wfopen_s(&file, prefsFile.c_str(), L"rb");
-
-		if (!err && file)
-		{
-			fseek(file, 0, SEEK_END);
-			size_t prefsFileSize = ftell(file);
-			fseek(file, 0, SEEK_SET);
-
-			if (prefsFileSize == sizeof(prefs))
-			{
-				uint8_t prefsFileVersion;
-				fread_s(&prefsFileVersion, sizeof(prefsFileVersion), sizeof(prefsFileVersion), 1, file);
-				fseek(file, 0, SEEK_SET);
-
-				if (prefsFileVersion == EXPPREFSVERSION)
-				{
-					fread_s(&prefs, sizeof(prefs), prefsFileSize, 1, file);
-				}
-			}
-
-			fclose(file);
-		}
-	}
+	ExportPrefs prefs = ExportPrefs::LoadFromFile();
 
 	//std::wstring delimiter = L"";
 	//delimiter += prefs.Delimiter;
 	wcscpy_s(stringData[ExporterStringData_CSVDelimiter].Label, L"CSV Delimiter"); //label
 	//wcscpy_s(stringData[ExporterStringData_CSVDelimiter].Value, delimiter.c_str()); //default value, containing wildcards to be filled with information from Automation
-	wcscpy_s(stringData[ExporterStringData_CSVDelimiter].ToolTip, L"The character to use as the delimiter for columns of data");
-	stringData[ExporterStringData_CSVDelimiter].Value[0] = prefs.Delimiter;
-	stringData[ExporterStringData_CSVDelimiter].Value[1] = L'\0';
+	wcscpy_s(stringData[ExporterStringData_CSVDelimiter].ToolTip, L"The character(s) to use as the delimiter for columns of data");
+	wcscpy_s(stringData[ExporterStringData_CSVDelimiter].Value, prefs.Delimiter);
 
 	//std::wstring luaFile = prefs.LuaFile;
 	wcscpy_s(stringData[ExporterStringData_LuaFileName].Label, L"Lua File");
-	wcscpy_s(stringData[ExporterStringData_LuaFileName].ToolTip, L"The name of the Lua code file in the CSVExporter 2 user data folder. A .lua extension is added automatically if one is not provided. The default file is used if left blank");
+	wcscpy_s(stringData[ExporterStringData_LuaFileName].ToolTip, L"The name of the Lua code file in the CSVExporter 2 user data folder. A .lua extension is added automatically if one is not provided. The default file is used if left blank. Multiple files names can be provided separated by commas, they will be loaded in the provided order. \"*\" can be used to inject the default file into the order");
 	wcscpy_s(stringData[ExporterStringData_LuaFileName].Value, prefs.LuaFile);
 
 	//std::wstring datasetFile = prefs.DataFile;
 	wcscpy_s(stringData[ExporterStringData_DataJSONFileName].Label, L"Dataset File");
-	wcscpy_s(stringData[ExporterStringData_DataJSONFileName].ToolTip, L"The name of the dataset JSON file in the CSVExporter 2 user data folder. A .json extension is added automatically if one is not provided. The default file is used if left blank");
+	wcscpy_s(stringData[ExporterStringData_DataJSONFileName].ToolTip, L"The name of the dataset JSON file in the CSVExporter 2 user data folder. A .json extension is added automatically if one is not provided. The default file is used if left blank. The default file is used if left blank. Multiple files names can be provided separated by commas, they will be loaded in the provided order. \"*\" can be used to inject the default file into the order");
 	wcscpy_s(stringData[ExporterStringData_DataJSONFileName].Value, prefs.DataFile);
 
 	//std::wstring translationsFile = prefs.TranslationsFile;
 	wcscpy_s(stringData[ExporterStringData_TranslationsJSONFileName].Label, L"Translations File");
-	wcscpy_s(stringData[ExporterStringData_TranslationsJSONFileName].ToolTip, L"The name of the translations JSON file in the CSVExporter 2 user data folder. A .json extension is added automatically if one is not provided. The default file is used if left blank");
+	wcscpy_s(stringData[ExporterStringData_TranslationsJSONFileName].ToolTip, L"The name of the translations JSON file in the CSVExporter 2 user data folder. A .json extension is added automatically if one is not provided. The default file is used if left blank. The default file is used if left blank. Multiple files names can be provided separated by commas, they will be loaded in the provided order. \"*\" can be used to inject the default file into the order");
 	wcscpy_s(stringData[ExporterStringData_TranslationsJSONFileName].Value, prefs.TranslationsFile);
 
 	//std::wstring localeName = prefs.Locale;
@@ -137,87 +139,131 @@ AuCarExpErrorCode AuCarExportDLL::GetRequiredStringData(AuCarExpArray<AuCarExpUI
 	wcscpy_s(stringData[ExporterStringData_Locale].ToolTip, L"The system locale to use for data and text formatting. Can be used along with a custom delimiter to export decimal point numbers with commas as delimiters. Examples: en-US, en-GB, ru-RU");
 	wcscpy_s(stringData[ExporterStringData_Locale].Value, prefs.Locale);
 
+	Logger::GetLogger()->Log(L"GetRequiredStringData: Loading prefs data");
+
+	std::unordered_map<std::wstring, std::wstring> exportParamSaveTable =
+		ExportCustomStringParamPrefs::ToWStringMap(ExportCustomStringParamPrefs::LoadFromFile(AuExpManager::APPDATA_EXPORTER_PREFS_DIR));
+
+	Logger::GetLogger()->Log(L"GetRequiredStringData: Gathered " + std::to_wstring(exportParams.StringParams.size()) + L" parameters from prefs file");
+	for (int i = 0; i < exportParams.StringParams.size(); i++)
+	{
+		wcscpy_s(stringData[ExporterStringData_Count + i].Label, exportParams.StringParams[i].Label.c_str());
+		wcscpy_s(stringData[ExporterStringData_Count + i].ToolTip, exportParams.StringParams[i].Tooltip.c_str());
+		wcscpy_s(stringData[ExporterStringData_Count + i].Value, exportParams.StringParams[i].Value.c_str());
+		if (!exportParams.StringParams[i].AllowSavingToPrefs)
+		{
+			continue;
+		}
+		auto iterator = exportParamSaveTable.find(exportParams.StringParams[i].LuaName);
+		if (iterator != exportParamSaveTable.end())
+		{
+			wcscpy_s(stringData[ExporterStringData_Count + i].Value, iterator->second.c_str());
+		}
+	}
+
+	Logger::FreeLogger();
 	return AuCarExpErrorCode_Success;
 }
 
 //Gets the number of user-supplied booleans that the plugin will be requesting
 AuCarExpErrorCode AuCarExportDLL::GetRequiredBoolDataCount(unsigned int* retCount)
 {
-	//we will want to get 2 booleans from the user:
 	*retCount = ExporterBoolData_Count;
+	Logger::CreateLogger(L"CSVExporter-PreInit.log", false);
+	Logger::GetLogger()->Log(L"GetRequiredBoolDataCount");
 
+	TCHAR path[MAX_PATH];
+	if (SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, SHGFP_TYPE_CURRENT, path) == S_OK)
+	{
+		std::wstring exportParamDir = path + AuExpManager::APPDATA_EXPORTER_DIR + L"\\UserFiles\\.ExportParams";
+		ExportCustomParamsGroup exportParams = ExportCustomParamsManager::LoadParameterJSONs(exportParamDir, false, false);
+		*retCount += exportParams.BoolParams.size();
+	}
+
+	Logger::FreeLogger();
 	return AuCarExpErrorCode_Success;
 }
 
 //Gets the user-supplied boolean information
 AuCarExpErrorCode AuCarExportDLL::GetRequiredBoolData(AuCarExpArray<AuCarExpUIBoolData>& boolData, wchar_t const* locale)
 {
-	/*
-	if (boolData.GetCount() != 2)
-	{
-		//Automation has not given us the number of items we asked for
-		//(this should never happen)
-		return AuCarExpErrorCode_UnknownError;
-	}
+	Logger::CreateLogger(L"CSVExporter-PreInit.log", false);
+	Logger::GetLogger()->Log(L"GetRequiredBoolData");
+	unsigned int boolDataCount = ExporterBoolData_Count;
 
-	//set the value:
-	wcscpy_s(boolData[0].Label, L"Export Engine Separately");//label
-	//boolData[0].Value = false;//default value
+	ExportPrefs prefs = ExportPrefs::LoadFromFile();
 
-	wcscpy_s(boolData[1].Label, L"Export Results Separately");//label
-	//boolData[1].Value = false;//default value
+	wcscpy_s(boolData[ExporterBoolData_RequireSameHeader].Label, L"Require Same Header"); //label
+	//wcscpy_s(stringData[ExporterStringData_CSVDelimiter].Value, delimiter.c_str()); //default value, containing wildcards to be filled with information from Automation
+	wcscpy_s(boolData[ExporterBoolData_RequireSameHeader].ToolTip, L"If checked, when writing to an existing file with a mismatched header the exporter will throw an error. Otherwise it will write rows even if they don't match the header");
+	boolData[ExporterBoolData_RequireSameHeader].Value = prefs.RequireSameHeader;
 
-	bool readFromFile = true;
+
+	ExportCustomParamsGroup exportParams;
+
 	TCHAR path[MAX_PATH];
 	if (SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, SHGFP_TYPE_CURRENT, path) == S_OK)
 	{
-		std::wstring prefsFilePath = path;
-		prefsFilePath += L"\\AutomationGame\\ExporterPrefs\\csvExporter.prefs";
-		FILE* prefsFile;
-		_wfopen_s(&prefsFile, prefsFilePath.c_str(), L"rb");
-
-		if (prefsFile)
-		{
-			fseek(prefsFile, 0, SEEK_END);
-			size_t fileSize = ftell(prefsFile);
-			fseek(prefsFile, 0, SEEK_SET);
-
-			if (fileSize == sizeof(ExportPrefs))
-			{
-				ExportPrefs prefs;
-				fread_s(&prefs, sizeof(prefs), fileSize, 1, prefsFile);
-				boolData[0].Value = prefs.PrefsFlags & 0b00000001;
-				boolData[1].Value = prefs.PrefsFlags & 0b00000010;
-			}
-			else
-				readFromFile = false;
-
-			fclose(prefsFile);
-		}
-		else
-			readFromFile = false;
+		std::wstring exportParamDir = path + AuExpManager::APPDATA_EXPORTER_DIR + L"\\UserFiles\\.ExportParams";
+		exportParams = ExportCustomParamsManager::LoadParameterJSONs(exportParamDir, false, true);
+		boolDataCount += exportParams.BoolParams.size();
 	}
-	else
-		readFromFile = false;
 
-	if (!readFromFile)
+	if (boolData.GetCount() != boolDataCount)
 	{
-		boolData[0].Value = false;
-		boolData[1].Value = false;
+		//Automation has not given us the number of items we asked for
+		//(this should never happen)
+		Logger::FreeLogger();
+		return AuCarExpErrorCode_UnknownError;
 	}
-	*/
+
+	Logger::GetLogger()->Log(L"GetRequiredBoolData: Loading prefs data");
+
+	std::unordered_map<std::wstring, bool> exportParamSaveTable =
+		ExportCustomBoolParamPrefs::ToWStringMap(ExportCustomBoolParamPrefs::LoadFromFile(AuExpManager::APPDATA_EXPORTER_PREFS_DIR));
+
+	Logger::GetLogger()->Log(L"GetRequiredBoolData: Gathered " + std::to_wstring(exportParams.BoolParams.size()) + L" parameters from prefs file");
+
+	for (int i = 0; i < exportParams.BoolParams.size(); i++)
+	{
+		wcscpy_s(boolData[ExporterBoolData_Count + i].Label, exportParams.BoolParams[i].Label.c_str());
+		wcscpy_s(boolData[ExporterBoolData_Count + i].ToolTip, exportParams.BoolParams[i].Tooltip.c_str());
+		boolData[ExporterBoolData_Count + i].Value = exportParams.BoolParams[i].Value;
+		if (!exportParams.BoolParams[i].AllowSavingToPrefs)
+		{
+			continue;
+		}
+		auto iterator = exportParamSaveTable.find(exportParams.BoolParams[i].LuaName);
+		if (iterator != exportParamSaveTable.end())
+		{
+			boolData[ExporterBoolData_Count + i].Value = iterator->second;
+		}
+	}
+
+	Logger::FreeLogger();
+	return AuCarExpErrorCode_Success;
+}
+
+AuCarExpErrorCode AuCarExportDLL::GetExportDirectory(AuCarExpArray<wchar_t>& retDir)
+{
+
+	//tell Automation which directory the plugin will be exporting files to (so this can be displayed in a message to the user):
+	wcscpy_s(retDir.GetData(), retDir.GetCount(), AuExpManager::GetExportDirectory());
+
+	//set the flags to none:
 
 	return AuCarExpErrorCode_Success;
 }
 
-
 AuCarExpErrorCode AuCarExportDLL::BeginExport(const AuCarExpCarData* carData, AuCarExpArray<wchar_t>& retDir, unsigned int* retFlags)
 {
+	Logger::CreateLogger(L"CSVExporter2.log", true);
+	Logger::GetLogger()->Log(L"BeginExport");
 	AuExpManager::CreateInstance();
 	AuCarExpErrorCode error = AuExpManager::GetInstance()->Init(carData);
 
 	//tell Automation which directory the plugin will be exporting files to (so this can be displayed in a message to the user):
-	wcscpy_s(retDir.GetData(), retDir.GetCount(), AuExpManager::GetInstance()->GetExportDirectory());
+	wcscpy_s(retDir.GetData(), retDir.GetCount(), AuExpManager::GetInstance()->GetCarExportDirectory());
 
 	//set the flags to none:
 	*retFlags = AuCarExpExporterFlags_None;
@@ -231,6 +277,8 @@ AuCarExpErrorCode AuCarExportDLL::EndExport()
 	//texture information is all good now, we can save the image files:
 	AuExpManager::GetInstance()->SaveImages();
 	AuExpManager::GetInstance()->EndExport();
+
+	Logger::GetLogger()->Log(L"EndExport");
 
 	return AuCarExpErrorCode_Success;
 }
@@ -251,6 +299,8 @@ AuCarExpErrorCode AuCarExportDLL::FreeAllData()
 {
 	//de-allocate everything:
 	AuExpManager::DestroyInstance();
+	Logger::GetLogger()->Log(L"FreeAllData");
+	Logger::FreeLogger();
 
 	return AuCarExpErrorCode_Success;
 }
@@ -276,7 +326,7 @@ AuCarExpErrorCode AuCarExportDLL::AddFixtureMeshes(const AuCarExpArray<AuCarExpM
 }
 
 //Export an engine mesh
-AuCarExpErrorCode  AuCarExportDLL::AddEngineMesh(const AuCarExpMesh* mesh, const wchar_t* name)
+AuCarExpErrorCode AuCarExportDLL::AddEngineMesh(const AuCarExpMesh* mesh, const wchar_t* name)
 {
 	//AuExpManager::Instance()->SaveMesh(mesh, L"engine");
 
@@ -284,14 +334,18 @@ AuCarExpErrorCode  AuCarExportDLL::AddEngineMesh(const AuCarExpMesh* mesh, const
 }
 
 //Export an engine mesh whose mesh data is shared with another mesh
-AuCarExpErrorCode  AuCarExportDLL::AddEngineMeshInstance(const AuCarExpMeshInstance* meshInstance)
+AuCarExpErrorCode AuCarExportDLL::AddEngineMeshInstance(const AuCarExpMeshInstance* meshInstance)
 {
 	return AuCarExpErrorCode_Success;
 }
 
 //Export an exhaust line
 //meshes will include piping, catalytic converter, mufflers and exhaust tip fixture (if present)
-AuCarExpErrorCode  AuCarExportDLL::AddExhaust(const AuCarExpArray<AuCarExpMesh*>& meshes, const AuCarExpArray<AuCarExpVector>& points)
+#ifndef CSVE_ALRILMA_BUILD
+AuCarExpErrorCode AuCarExportDLL::AddExhaust(const AuCarExpArray<AuCarExpMesh*>& meshes, const AuCarExpArray<AuCarExpVector>& points, bool endsInOutlet)
+#else
+AuCarExpErrorCode AuCarExportDLL::AddExhaust(const AuCarExpArray<AuCarExpMesh*>& meshes, const AuCarExpArray<AuCarExpVector>& points)
+#endif
 {
 	//for (unsigned int i = 0; i < meshes.GetCount(); i++)
 	//{
@@ -302,13 +356,13 @@ AuCarExpErrorCode  AuCarExportDLL::AddExhaust(const AuCarExpArray<AuCarExpMesh*>
 }
 
 //Set the driver and bonnet camera positions
-AuCarExpErrorCode  AuCarExportDLL::AddCameraPositions(const AuCarExpCameraData& driverCam, const AuCarExpCameraData& bonnetCam)
+AuCarExpErrorCode AuCarExportDLL::AddCameraPositions(const AuCarExpCameraData& driverCam, const AuCarExpCameraData& bonnetCam)
 {
 	return AuCarExpErrorCode_Success;
 }
 
 //Export a pair of wheels (either front or back), including the suspension meshes
-AuCarExpErrorCode  AuCarExportDLL::AddWheelPair(const AuCarExpWheelData& wheelData, const bool isFront)
+AuCarExpErrorCode AuCarExportDLL::AddWheelPair(const AuCarExpWheelData& wheelData, const bool isFront)
 {
 	//AuExpManager::Instance()->SaveMesh(wheelData.SuspensionMesh, isFront ? L"suspension_front" : L"suspension_");
 	//AuExpManager::Instance()->SaveMesh(wheelData.RimMesh, isFront ? L"rim_front" : L"rim_rear");
@@ -323,7 +377,7 @@ AuCarExpErrorCode  AuCarExportDLL::AddWheelPair(const AuCarExpWheelData& wheelDa
 }
 
 //Export the chassis meshes
-AuCarExpErrorCode  AuCarExportDLL::AddChassis(const AuCarExpArray<AuCarExpMesh*>& meshes)
+AuCarExpErrorCode AuCarExportDLL::AddChassis(const AuCarExpArray<AuCarExpMesh*>& meshes)
 {
 	//for (unsigned int i = 0; i < meshes.GetCount(); i++)
 	//{
@@ -400,6 +454,7 @@ AuCarExpErrorCode AuCarExportDLL::GetPreviewTransformData(const AuCarExpVector* 
 //Export the generated preview image for the car
 AuCarExpErrorCode AuCarExportDLL::AddPreviewImage(AuCarExpTexture* image)
 {
+	Logger::GetLogger()->Log(L"AddPreviewImage");
 	AuExpManager::GetInstance()->AddImage(image);
 	return AuCarExpErrorCode_Success;
 }
@@ -407,83 +462,51 @@ AuCarExpErrorCode AuCarExportDLL::AddPreviewImage(AuCarExpTexture* image)
 
 AuCarExpErrorCode AuCarExportDLL::AddLuaFiles(const AuCarExpArray<AuCarLuaDataFile>& Data)
 {
+	Logger::GetLogger()->Log(L"AddLuaFiles");
 	AuExpManager::GetInstance()->AddLuaFiles(Data);
 	return AuCarExpErrorCode_Success;
 }
 
 AuCarExpErrorCode AuCarExportDLL::AddLuaFloatData(const AuCarExpArray<AuCarExpLuaFloatData>& Data)
 {
+	Logger::GetLogger()->Log(L"AddLuaFloatData");
 	AuExpManager::GetInstance()->AddLuaFloatData(Data);
 	return AuCarExpErrorCode_Success;
 }
 
 AuCarExpErrorCode AuCarExportDLL::AddLuaStringData(const AuCarExpArray<AuCarExpLuaStringData>& Data)
 {
+	Logger::GetLogger()->Log(L"AddLuaStringData");
 	AuExpManager::GetInstance()->AddLuaStringData(Data);
 	return AuCarExpErrorCode_Success;
 }
 
 AuCarExpErrorCode AuCarExportDLL::GetLuaFileCount(unsigned int* fileCount)
 {
-	*fileCount = 1;
+	Logger::GetLogger()->Log(L"GetLuaFileCount");
+	*fileCount = AuExpManager::GetInstance()->GetLuaFileCount();
 
 	return AuCarExpErrorCode_Success;
 }
 
 AuCarExpErrorCode AuCarExportDLL::GetLuaFileLength(unsigned int* retLength, unsigned int FileNum)
 {
-	//*retLength = 0;
-
-	/*
-	HRSRC   hRes;              // handle/ptr to res. info.
-
-	HMODULE module = GetModuleHandle(PROJECT_FILENAME);
-
-	hRes = FindResource(module, MAKEINTRESOURCE(IDR_LUA_FILE), TEXT("BINARY"));
-
-	if (!hRes)
-	{
-		return AuCarExpErrorCode_UnknownError;
-	}
-
-	unsigned int size = SizeofResource(module, hRes);
-
-	*retLength = size + 1; //size in chars (what we need) is the byte size. We add one for a null terminator
-	*/
-
-	*retLength = AuExpManager::GetInstance()->GetLuaFileLength();
+	Logger::GetLogger()->Log(L"GetLuaFileLength");
+	*retLength = AuExpManager::GetInstance()->GetLuaFileLength(FileNum);
 
 	return AuCarExpErrorCode_Success;
 }
 
 AuCarExpErrorCode AuCarExportDLL::GetLuaFile(AuCarExpArray<wchar_t>& stringBuffer, unsigned int FileNum)
 {
+	Logger::GetLogger()->Log(L"GetLuaFile");
 	if (!stringBuffer.GetData())
 	{
 		return AuCarExpErrorCode_UnknownError;
 	}
 
-	/*
-	HGLOBAL hResourceLoaded;  // handle to loaded resource
-	HRSRC   hRes;              // handle/ptr to res. info.
-
-	HMODULE module = GetModuleHandle(PROJECT_FILENAME);
-
-	hRes = FindResource(module, MAKEINTRESOURCE(IDR_LUA_FILE), TEXT("BINARY"));
-
-	if (!hRes)
-	{
-		return AuCarExpErrorCode_UnknownError;
-	}
-
-	unsigned int size = SizeofResource(module, hRes);
-
-	hResourceLoaded = LoadResource(module, hRes);
-	char* data = (char*)LockResource(hResourceLoaded);
-	*/
-
-	size_t size = AuExpManager::GetInstance()->GetLuaFileLength();
-	std::string data = AuExpManager::GetInstance()->GetLuaFile();
+	size_t size = AuExpManager::GetInstance()->GetLuaFileLength(FileNum);
+	std::string data = AuExpManager::GetInstance()->GetLuaFile(FileNum);
 
 	if ((size + 1) <= stringBuffer.GetCount())
 	{
@@ -492,12 +515,47 @@ AuCarExpErrorCode AuCarExportDLL::GetLuaFile(AuCarExpArray<wchar_t>& stringBuffe
 			stringBuffer[i] = data[i];
 		}
 
-		stringBuffer[size] = '\0';
+		stringBuffer[static_cast<unsigned int>(size)] = L'\0';
+
 	}
 
 	//UnlockResource(hResourceLoaded);
 
 	return AuCarExpErrorCode_Success;
 }
+
+#ifndef CSVE_ALRILMA_BUILD
+//Gets info for an OK/Cancel dialog to show to the user before exporting
+//Empty strings will result in no dialog shown
+AuCarExpErrorCode AuCarExportDLL::GetDialogData(AuCarExpUIDialogData* retDialogData, wchar_t const* locale, const AuCarExpCarData* carData)
+{
+	/*
+	AuExpManager::CreateInstance();
+
+	//get the export directory:
+	std::wstring exportDirectory;
+	const AuCarExpErrorCode status = AuExpManager::Instance()->GetExportDirectory(exportDirectory);
+
+	if (status == AuCarExpErrorCode_Success)
+	{
+		exportDirectory += L"\\";
+		exportDirectory += carData->GetCarName();
+
+		//check the directory exists:
+		const DWORD att = GetFileAttributes(exportDirectory.c_str());
+
+		if (att != INVALID_FILE_ATTRIBUTES && att & FILE_ATTRIBUTE_DIRECTORY)
+		{
+			//directory exists, show a confirm overwrite message to the user:
+			wcscpy_s(retDialogData->Heading, L"Confirm overwrite?");
+			wcscpy_s(retDialogData->Message, L"This car export already exists and will be overwritten.");
+		}
+	}
+
+	return status;
+	*/
+	return AuCarExpErrorCode_Success;
+}
+#endif
 
 //_declspec(dllimport) void CheckExporterVersion();

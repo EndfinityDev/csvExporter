@@ -8,9 +8,11 @@
 #include "csvExporter.h"
 #include "LuaData.h"
 #include "CSVManager.h"
-#include "EXPVERSION.h"
+#include "ExportCustomParamsManager.h"
+#include "Logger.h"
 
-#include "CJSONReader.h"
+#include "nlohmann/json.hpp"
+using json = nlohmann::ordered_json;
 
 enum ExporterStringData : unsigned int
 {
@@ -28,22 +30,9 @@ enum ExporterStringData : unsigned int
 
 enum ExporterBoolData : unsigned int
 {
-
+	ExporterBoolData_RequireSameHeader,
 
 	ExporterBoolData_Count
-};
-
-#define PREFS_FILE_MAX_LENGTH 25
-#define PREFS_LOCALE_MAX_LENGTH 15
-
-struct ExportPrefs
-{
-	uint8_t Version = EXPPREFSVERSION;
-	wchar_t Delimiter = L',';
-	wchar_t LuaFile[PREFS_FILE_MAX_LENGTH] = L"";
-	wchar_t DataFile[PREFS_FILE_MAX_LENGTH] = L"";
-	wchar_t TranslationsFile[PREFS_FILE_MAX_LENGTH] = L"";
-	wchar_t Locale[PREFS_LOCALE_MAX_LENGTH] = L"";
 };
 
 
@@ -54,6 +43,7 @@ public:
 	static AuExpManager* GetInstance() { return s_Instance; }
 	static void CreateInstance() { if (!s_Instance) s_Instance = new AuExpManager(); }
 	static void DestroyInstance() { delete s_Instance; s_Instance = nullptr; }
+	static const wchar_t* GetExportDirectory();
 
 
 	AuCarExpErrorCode Init(const AuCarExpCarData* carData);
@@ -68,7 +58,7 @@ public:
 
 	void SaveMesh(const AuCarExpMesh* mesh, const wchar_t* name);
 
-	const wchar_t* GetExportDirectory() const { return m_ExportDirectory.c_str(); }
+	const wchar_t* GetCarExportDirectory() const { return m_ExportDirectory.c_str(); }
 
 	void GetTranslation(std::wstring* ret);
 
@@ -81,72 +71,73 @@ public:
 
 	const wchar_t* GetCarName() const { return m_CarData->GetCarName(); }
 
-	inline size_t GetLuaFileLength() const { return m_LuaFileLength; }
-	inline std::string GetLuaFile() const { return m_LuaFile; }
+	inline unsigned int GetLuaFileCount() const { return m_LuaFiles.size(); }
+	inline size_t GetLuaFileLength(const unsigned int fileID) const { return m_LuaFiles[fileID].length(); }
+	inline std::string GetLuaFile(const unsigned int fileID) const { return m_LuaFiles[fileID]; }
 
 	inline std::wstring GetLocale() const { return m_Locale; }
 
-	static inline void ShowMessageBox(std::wstring text, std::wstring title);
-
-	static const std::wstring s_IllegalCharacters;
-
+	static const std::wstring APPDATA_EXPORTER_DIR;
+	static const std::wstring APPDATA_EXPORTER_PREFS_DIR;
 private:
 
 	AuExpManager();
 	~AuExpManager() {}
 
-	void ExportInternal();
+	void ConfigureCustomParamData();
+	void BuildParamsLuaFile();
 
-	void FillTableData(LuaData& data);
+	void ExportInternal();
 
 	void BuildSingleCSV();
 
-	std::wstring ValidateFileName(std::wstring filename, std::wstring defaultExtension);
-
-	bool LoadLuaFile(std::wstring filename, std::wstring path);
+	bool LoadLuaFiles(const std::wstring& fileNames, const std::wstring& path);
+	bool LoadLuaFile(const std::wstring& filename, const std::wstring& path);
 	bool LoadLuaResource();
-	bool LoadDataFile(std::wstring filename, std::wstring path);
+	bool LoadDataFiles(const std::wstring& filename, const std::wstring& path);
+	bool LoadDataFile(const std::wstring& filename, const std::wstring& path);
 	bool LoadDataResource();
-	bool LoadTranslationFile(std::wstring filename, std::wstring path);
+	bool LoadTranslationFiles(const std::wstring& filename, const std::wstring& path);
+	bool LoadTranslationFile(const std::wstring& filename, const std::wstring& path);
 	bool LoadTranslationResource();
 
-	bool ParseDataJSON(std::wstring json);
-	bool ParseTranslationJSON(std::wstring json);
+	bool LoadDataJSON(const json& jsonData);
+	bool LoadDataEntryFromJSON(const std::string& entryKey, const json& entryValue);
+	bool LoadDataEntriesFromJSON(const json& arrayObject);
+
+	bool LoadTranslationJSON(const json& jsonData);
 
 	static AuExpManager* s_Instance;
+	static const std::wstring s_IllegalCharacters;
 
 	bool m_IsExportInProcess = false;
 
 	const AuCarExpCarData* m_CarData = nullptr;
 
+	ExportCustomParamsGroup m_ExportCustomParamsGroup;
+
 	std::vector<const AuCarExpTexture*> m_AllImages;
 
 	std::wstring m_ExportDirectory;
 
-	std::map<std::wstring, int> m_MeshNameCounts;
-
-	std::map<std::wstring, float> m_LuaFloatData;
-	std::map<std::wstring, std::wstring> m_LuaStringData;
-	std::map<std::wstring, AuCarLuaDataFile> m_LuaFDataFiles;
+	std::unordered_map<std::wstring, float> m_LuaFloatData;
+	std::unordered_map<std::wstring, std::wstring> m_LuaStringData;
+	std::unordered_map<std::wstring, AuCarLuaDataFile> m_LuaFDataFiles;
 
 	std::vector<LuaDataHeader> m_LuaData;
-	std::map<std::wstring, std::wstring> m_Translations;
+	std::unordered_map<std::wstring, std::wstring> m_Translations;
 
 	std::wstring m_FileName = L"";
-	std::wstring m_EngineName = L"";
 	std::wstring m_Delimiter = L"";
+	bool m_RequireSameCSVHeader = false;
 
-	std::string m_LuaFile = "";
-	size_t m_LuaFileLength = 0;
+	std::vector<std::string> m_LuaFiles;
+	//std::string m_LuaFile = "";
+	//size_t m_LuaFileLength = 0;
 
 	bool m_LuaDataAdded = false;
 
 	std::wstring m_Locale = L"";
-
-	//efc::CJSONDict* m_LuaData = nullptr;
-	//efc::CJSONDict* m_TranslationJSON
-
-	//LuaData m_GeneralData;
 
 	const HMODULE m_Module;
 };
