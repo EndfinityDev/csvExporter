@@ -21,11 +21,13 @@ def main():
                 cwd = sys.argv[i+1]
                 if cwd[-1] == "\\":
                     cwd = cwd[:-1]
+                print("Set CWD as " + cwd)
                 continue
             
             if sys.argv[i] == "--appendix" and len(sys.argv) > (i+1):
                 skipNext = True
                 buildNameAppendix = sys.argv[i+1]
+                print("Set appendix as: " + buildNameAppendix)
                 continue
 
         if cwd == "":
