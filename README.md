@@ -126,7 +126,7 @@ Open `csvExporter.sln` in Visual Studio 2022. The solution contains two projects
 | Platform | Notes |
 |----------|-------|
 | `x64` | Full feature set, including HTTPS and remote version checking |
-| `x86` | Built without OpenSSL, so certain web features are unavailable, including remote version checking. |
+| `x86` | Built without OpenSSL, so certain web features are unavailable, including remote version checking |
 
 ### Optional: enable remote version checking
 
