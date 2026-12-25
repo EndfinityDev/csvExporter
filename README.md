@@ -6,6 +6,8 @@ external workflows.
 
 This is a heavily reworked edition of the original [Exporter SDK](https://github.com/AutomationStaff/ExporterSDK).
 
+An experimental fork of CSVExporter developed with AI usage is available as [CSVExporter Teal](https://github.com/EndfinityDev/csvExporter-teal). This is a separate project built on top of CSVExporter 2.
+
 ---
 
 ## Features
