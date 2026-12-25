@@ -744,13 +744,14 @@ void AuExpManager::SaveMesh(const AuCarExpMesh* mesh, const wchar_t* name)
 	return;
 }
 
-const wchar_t* AuExpManager::GetExportDirectory()
+std::wstring AuExpManager::GetExportDirectory()
 {
 	TCHAR path[MAX_PATH];
 	if (SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, SHGFP_TYPE_CURRENT, path) == S_OK)
 	{
-		std::wstring exportDirectory = path + APPDATA_EXPORTER_DIR + L"\\Exports";
-		return exportDirectory.c_str();
+		//std::wstring exportDirectory = path + APPDATA_EXPORTER_DIR + L"\\Exports";
+		//return exportDirectory.c_str();
+		return std::wstring(path) + APPDATA_EXPORTER_DIR + L"\\Exports";
 	}
 	else
 	{

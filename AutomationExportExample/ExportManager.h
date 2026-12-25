@@ -43,7 +43,7 @@ public:
 	static AuExpManager* GetInstance() { return s_Instance; }
 	static void CreateInstance() { if (!s_Instance) s_Instance = new AuExpManager(); }
 	static void DestroyInstance() { delete s_Instance; s_Instance = nullptr; }
-	static const wchar_t* GetExportDirectory();
+	static std::wstring GetExportDirectory();
 
 
 	AuCarExpErrorCode Init(const AuCarExpCarData* carData);

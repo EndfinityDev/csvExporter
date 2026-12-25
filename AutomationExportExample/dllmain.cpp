@@ -248,7 +248,7 @@ AuCarExpErrorCode AuCarExportDLL::GetExportDirectory(AuCarExpArray<wchar_t>& ret
 {
 
 	//tell Automation which directory the plugin will be exporting files to (so this can be displayed in a message to the user):
-	wcscpy_s(retDir.GetData(), retDir.GetCount(), AuExpManager::GetExportDirectory());
+	wcscpy_s(retDir.GetData(), retDir.GetCount(), AuExpManager::GetExportDirectory().c_str());
 
 	//set the flags to none:
 
